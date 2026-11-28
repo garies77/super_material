@@ -6,6 +6,7 @@ use App\Filament\Resources\Media\MediaResource;
 use App\Filament\Support\DescriptiveFileName;
 use App\Filament\Support\LibraryFileUpload;
 use App\Models\Media;
+use App\Support\MediaLibrary;
 use App\Support\MediaUsage;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
@@ -54,9 +55,43 @@ class ManageMedia extends ManageRecords
         return view('filament.media.select-mode');
     }
 
+    /** Batas gambar per sekali jalan agar tidak melewati batas waktu server; sisanya bisa dijalankan lagi. */
+    private const WEBP_BATCH = 40;
+
     protected function getHeaderActions(): array
     {
         return [
+            // Optimasi massal opsional; unggahan baru tidak diubah otomatis
+            Action::make('optimizeAllWebp')
+                ->label('Optimalkan ke WebP')->icon(Heroicon::OutlinedSparkles)->color('gray')
+                ->visible(fn () => MediaResource::canDeleteMedia() && MediaLibrary::webpCandidates()->exists())
+                ->requiresConfirmation()->modalIcon(Heroicon::OutlinedSparkles)
+                ->modalHeading('Optimalkan gambar ke WebP?')
+                ->modalDescription(function (): string {
+                    $count = MediaLibrary::webpCandidates()->count();
+                    $megabytes = number_format(MediaLibrary::webpCandidates()->sum('size') / 1048576, 1, ',', '.');
+
+                    return "{$count} gambar (JPG/PNG atau WebP yang masih berat, total {$megabytes} MB) bisa diubah ke WebP maks. 1200 px, ±60–120 KB. "
+                        .'Semua konten yang memakainya ikut diperbarui; alamat lama gambar-gambar itu tidak berlaku lagi. '
+                        .'Maksimal '.self::WEBP_BATCH.' gambar per sekali jalan.';
+                })
+                ->modalSubmitActionLabel('Optimalkan sekarang')
+                ->action(function (): void {
+                    @set_time_limit(300);
+                    [$done, $before, $after] = [0, 0, 0];
+
+                    foreach (MediaLibrary::webpCandidates()->orderByDesc('size')->limit(self::WEBP_BATCH)->get() as $media) {
+                        $size = (int) $media->size;
+                        if ($result = MediaLibrary::optimizeToWebp($media)) {
+                            [$done, $before, $after] = [$done + 1, $before + $size, $after + (int) $result->size];
+                        }
+                    }
+
+                    $left = MediaLibrary::webpCandidates()->count();
+                    Notification::make()->success()->title("{$done} gambar dioptimalkan ke WebP")
+                        ->body('Hemat '.number_format(($before - $after) / 1048576, 1, ',', '.').' MB.'.($left ? " {$left} gambar belum bisa/tersisa; jalankan lagi bila masih ada." : ''))
+                        ->send();
+                }),
             Action::make('deleteSelected')
                 ->label('Hapus terpilih')
                 ->icon(Heroicon::OutlinedTrash)->color('danger')

@@ -11,6 +11,7 @@ use App\Models\Media;
 use App\Support\ImageDerivatives;
 use App\Support\MediaLibrary;
 use App\Support\MediaUsage;
+use App\Support\WebpOptimizer;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -201,6 +202,25 @@ class MediaResource extends Resource
                             Notification::make()->title($crop ? "Potongan disimpan: {$crop->name}" : 'Potongan gagal disimpan')
                                 ->body($crop ? $crop->dimensionsLabel().' · siap dipilih dari Pustaka Media.' : null)
                                 ->{$crop ? 'success' : 'danger'}()->send();
+                        }),
+                    // Opsional per gambar: unggahan tidak diubah otomatis (lihat MediaLibrary::optimizeToWebp)
+                    Action::make('optimizeWebp')->label('Optimalkan ke WebP')->icon(Heroicon::OutlinedSparkles)
+                        ->visible(fn (Media $record) => self::canEditMedia($record)
+                            && WebpOptimizer::isRecommended((string) $record->mime_type, (int) $record->size, [(int) $record->width, (int) $record->height]))
+                        ->requiresConfirmation()->modalIcon(Heroicon::OutlinedSparkles)->modalHeading('Optimalkan ke WebP?')
+                        ->modalDescription(fn (Media $record) => 'Sekarang '.$record->dimensionsLabel().' · '.number_format($record->size / 1024, 0, ',', '.')
+                            .' KB. Diubah ke WebP maks. 1200 px, ±60–120 KB, foto tidak diperbesar. Dipakai di '.count(MediaUsage::for($record))
+                            .' tempat; semuanya ikut diperbarui. Alamat lama gambar ini tidak berlaku lagi.')
+                        ->modalSubmitActionLabel('Optimalkan')
+                        ->action(function (Media $record): void {
+                            $before = (int) $record->size;
+                            $result = MediaLibrary::optimizeToWebp($record);
+
+                            $result
+                                ? Notification::make()->success()->title('Gambar dioptimalkan ke WebP')
+                                    ->body($result->dimensionsLabel().' · '.number_format($result->size / 1024, 0, ',', '.').' KB (sebelumnya '.number_format($before / 1024, 0, ',', '.').' KB)')->send()
+                                : Notification::make()->warning()->title('Gambar ini tidak bisa dioptimalkan')
+                                    ->body('Formatnya tidak didukung (mis. WebP animasi) atau terlalu besar untuk diproses server.')->send();
                         }),
                     Action::make('replace')->label('Ganti di semua tempat')->icon(Heroicon::OutlinedArrowPath)
                         ->visible(fn () => self::canDeleteMedia())

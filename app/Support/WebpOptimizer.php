@@ -41,34 +41,42 @@ class WebpOptimizer
     }
 
     /**
-     * Ubah berkas di disk publik menjadi WebP di folder yang sama (nama sama, ekstensi .webp), hapus berkas asli,
-     * lalu kembalikan path baru. Berkas yang tidak bisa diubah dikembalikan apa adanya.
+     * Tulis salinan WebP dari berkas di disk publik ke folder yang sama dan kembalikan path barunya. Berkas asli TIDAK
+     * dihapus: pemanggil yang menghapusnya setelah semua konten berhasil memakai path baru. Null bila berkas tidak
+     * bisa diubah (bukan JPG/PNG/WebP, WebP animasi, atau terlalu besar untuk memori server).
      */
-    public static function convert(string $path, int $maxSide = self::MAX_SIDE): string
+    public static function convert(string $path, int $maxSide = self::MAX_SIDE): ?string
     {
         $disk = Storage::disk(Media::DISK);
         $absolute = $disk->path($path);
         $info = @getimagesize($absolute);
 
+        // ×2: memutar foto (EXIF) membuat salinan sementara seukuran foto asli
         if (! $info || ! in_array($info['mime'] ?? '', self::CONVERTIBLE, true) || ! function_exists('imagewebp')
-            || ! MarketplaceExport::ensureMemoryFor($info[0] * $info[1])) {
-            return $path;
+            || ! MarketplaceExport::ensureMemoryFor($info[0] * $info[1] * 2)) {
+            return null;
         }
 
         $source = @imagecreatefromstring((string) $disk->get($path));
         if (! $source instanceof GdImage) {
-            return $path;
+            return null;
         }
 
-        $scale = min(1, $maxSide / max($info[0], $info[1]));
-        $width = max(1, (int) round($info[0] * $scale));
-        $height = max(1, (int) round($info[1] * $scale));
+        if ($info['mime'] === 'image/jpeg') {
+            $source = self::applyExifOrientation($source, $absolute);
+        }
+
+        $sourceWidth = imagesx($source);
+        $sourceHeight = imagesy($source);
+        $scale = min(1, $maxSide / max($sourceWidth, $sourceHeight));
+        $width = max(1, (int) round($sourceWidth * $scale));
+        $height = max(1, (int) round($sourceHeight * $scale));
 
         $canvas = imagecreatetruecolor($width, $height);
         imagealphablending($canvas, false);
         imagesavealpha($canvas, true);
         imagefill($canvas, 0, 0, (int) imagecolorallocatealpha($canvas, 255, 255, 255, 127));
-        imagecopyresampled($canvas, $source, 0, 0, 0, 0, $width, $height, $info[0], $info[1]);
+        imagecopyresampled($canvas, $source, 0, 0, 0, 0, $width, $height, $sourceWidth, $sourceHeight);
         unset($source);
 
         $webp = '';
@@ -83,20 +91,42 @@ class WebpOptimizer
         }
 
         if ($webp === '') {
-            return $path;
+            return null;
         }
 
+        // Nama sama berekstensi .webp; bila sudah terpakai (termasuk berkas WebP asal), beri akhiran unik
         $directory = dirname($path) === '.' ? '' : dirname($path).'/';
         $newPath = $directory.pathinfo($path, PATHINFO_FILENAME).'.webp';
-        if ($newPath !== $path && $disk->exists($newPath)) {
+        if ($disk->exists($newPath)) {
             $newPath = $directory.pathinfo($path, PATHINFO_FILENAME).'-'.substr(md5($webp), 0, 6).'.webp';
         }
 
         $disk->put($newPath, $webp);
-        if ($newPath !== $path) {
-            $disk->delete($path);
-        }
 
         return $newPath;
+    }
+
+    /**
+     * Foto HP disimpan miring dengan penanda EXIF "putar"; browser membacanya, GD tidak, dan WebP hasil tidak
+     * membawa penanda itu. Putar/balik piksel sesuai penanda agar foto tetap tegak.
+     */
+    private static function applyExifOrientation(GdImage $image, string $absolutePath): GdImage
+    {
+        $orientation = function_exists('exif_read_data') ? (int) (@exif_read_data($absolutePath)['Orientation'] ?? 1) : 1;
+
+        if (in_array($orientation, [2, 7], true)) {
+            imageflip($image, IMG_FLIP_HORIZONTAL);
+        } elseif (in_array($orientation, [4, 5], true)) {
+            imageflip($image, IMG_FLIP_VERTICAL);
+        }
+
+        $angle = match ($orientation) {
+            3 => 180,
+            5, 6, 7 => -90,
+            8 => 90,
+            default => 0,
+        };
+
+        return $angle === 0 ? $image : (imagerotate($image, $angle, 0) ?: $image);
     }
 }

@@ -21,7 +21,11 @@
 
         @elseif($type === 'image' && filled($d['path'] ?? null))
             <figure class="page-image flex flex-col {{ ['left' => 'items-start', 'center' => 'items-center', 'right' => 'items-end'][$d['align'] ?? 'center'] ?? 'items-center' }}">
-                <img src="{{ asset('storage/'.ltrim((string) $d['path'], '/')) }}" alt="{{ $d['alt'] ?? '' }}" loading="lazy"
+                {{-- Versi WebP ringan otomatis (seperti kartu produk); berkas asli tidak diubah --}}
+                @php $imageUrl = asset('storage/'.ltrim((string) $d['path'], '/')); @endphp
+                <img src="{{ \App\Support\ImageDerivatives::resized($imageUrl, 1200) }}"
+                     srcset="{{ \App\Support\ImageDerivatives::srcset($imageUrl, [480, 800, 1200]) }}" sizes="(min-width: 768px) 768px, 100vw"
+                     alt="{{ $d['alt'] ?? '' }}" loading="lazy" decoding="async"
                      class="h-auto max-w-full rounded-xl">
                 @if(filled($d['caption'] ?? null))
                     <figcaption class="mt-2 text-center text-sm text-ink-500">{{ $d['caption'] }}</figcaption>
@@ -51,7 +55,7 @@
             @php $cols = ['2' => 'sm:grid-cols-2', '3' => 'sm:grid-cols-3', '4' => 'sm:grid-cols-2 lg:grid-cols-4'][(string) ($d['columns'] ?? 3)] ?? 'sm:grid-cols-3'; @endphp
             <div class="grid grid-cols-2 gap-3 {{ $cols }}">
                 @foreach((array) ($d['images'] ?? []) as $path)
-                    <img src="{{ asset('storage/'.ltrim($path, '/')) }}" alt="{{ $d['alt'] ?? '' }}" loading="lazy"
+                    <img src="{{ \App\Support\ImageDerivatives::resized(asset('storage/'.ltrim($path, '/')), 800) }}" alt="{{ $d['alt'] ?? '' }}" loading="lazy" decoding="async"
                          class="aspect-square w-full rounded-xl object-cover">
                 @endforeach
             </div>

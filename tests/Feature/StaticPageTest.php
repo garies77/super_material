@@ -88,7 +88,7 @@ it('publishes all block types to the public page with sanitized output', functio
         ->toContain('<h2 class="text-center">Tentang Kami</h2>')
         ->toContain('style="text-align: center"')
         ->toContain('style="width: 320px"')                  // ukuran hasil tarik tersimpan
-        ->toContain('src="'.asset('storage/pages/b.jpg').'" alt="Gudang"') // blok gambar unggahan
+        ->toContain('src="'.asset('storage/pages/b.jpg').'"')->toContain('alt="Gudang"') // blok gambar unggahan
         ->toContain('items-end')                                           // rata kanan
         ->toContain('Gudang kami')
         ->toContain('href="/produk"')

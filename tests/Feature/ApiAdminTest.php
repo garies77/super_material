@@ -216,7 +216,7 @@ it('uploads images through the same pipeline and enforces alt text and minimum p
         'alt_text' => 'Tampak depan',
     ], ['Accept' => 'application/json'])->assertCreated();
 
-    expect($response->json('data.url'))->toContain("/products/{$product->slug}-1.webp")
+    expect($response->json('data.url'))->toContain("/products/{$product->slug}-1.jpg")
         ->and($response->json('data.alt'))->toBe('Tampak depan');
 
     $this->withToken($token)->postJson("/api/v1/admin/products/{$product->id}/media", [
@@ -238,9 +238,9 @@ it('reuses an identical image uploaded through the API and registers it in the m
 
     $uploaded = collect(Storage::disk('public')->files('products'))->filter(fn (string $path) => str_starts_with($path, "products/{$product->slug}-"));
 
-    expect($product->media()->whereIn('alt_text', ['Tampak depan', 'Tampak depan lagi'])->pluck('path')->unique()->all())->toBe(["products/{$product->slug}-1.webp"])
-        ->and($uploaded->values()->all())->toBe(["products/{$product->slug}-1.webp"])
-        ->and(Media::pluck('path')->all())->toBe(["products/{$product->slug}-1.webp"]);
+    expect($product->media()->whereIn('alt_text', ['Tampak depan', 'Tampak depan lagi'])->pluck('path')->unique()->all())->toBe(["products/{$product->slug}-1.jpg"])
+        ->and($uploaded->values()->all())->toBe(["products/{$product->slug}-1.jpg"])
+        ->and(Media::pluck('path')->all())->toBe(["products/{$product->slug}-1.jpg"]);
 });
 
 it('imports CSV through the queue and reports failed rows', function () {
