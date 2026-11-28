@@ -9,6 +9,7 @@ use Filament\Actions\ForceDeleteBulkAction;
 use Filament\Actions\RestoreAction;
 use Filament\Actions\RestoreBulkAction;
 use Filament\Tables\Filters\TrashedFilter;
+use Illuminate\Database\Eloquent\Model;
 
 /**
  * Arsip produk & artikel (soft delete) dengan bahasa yang sama di tabel dan halaman edit: "Hapus" berarti
@@ -29,18 +30,29 @@ class ArchiveActions
             ->falseLabel('Hanya arsip');
     }
 
-    /** Tombol ikon Pulihkan; hanya tampil di baris yang diarsipkan. */
+    /**
+     * Tombol ikon Pulihkan; hanya tampil di baris yang diarsipkan.
+     *
+     * RestoreAction dan ForceDeleteAction bawaan memakai visible(fn => $record->trashed()), sehingga visible()
+     * di sini wajib memuat syarat arsip itu juga; nilai bool polos akan menimpanya dan tombol tampil di semua record.
+     * (DeleteAction & aksi massal memakai hidden() bawaan, jadi visible() di bawah tidak menimpanya.)
+     */
     public static function restore(): RestoreAction
     {
         return RestoreAction::make()->label('Pulihkan')->iconButton()->tooltip('Pulihkan dari arsip')
-            ->visible(ReviewWorkflow::canPublish());
+            ->visible(fn (Model $record): bool => self::isArchived($record) && ReviewWorkflow::canPublish());
     }
 
     public static function forceDelete(): ForceDeleteAction
     {
         return ForceDeleteAction::make()->label('Hapus permanen')
             ->modalDescription('Data dan riwayatnya dihapus selamanya dan tidak bisa dipulihkan.')
-            ->visible(self::canForceDelete());
+            ->visible(fn (Model $record): bool => self::isArchived($record) && self::canForceDelete());
+    }
+
+    private static function isArchived(Model $record): bool
+    {
+        return method_exists($record, 'trashed') && $record->trashed();
     }
 
     public static function archive(): DeleteAction

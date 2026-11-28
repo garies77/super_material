@@ -1,6 +1,9 @@
 <?php
 
+use App\Filament\Resources\Articles\Pages\EditArticle;
+use App\Filament\Resources\Articles\Pages\ListArticles;
 use App\Filament\Resources\Products\Pages\EditProduct;
+use App\Filament\Resources\Products\Pages\ListProducts;
 use App\Mcp\Servers\SupermaterialServer;
 use App\Mcp\Tools\ArchiveArticle;
 use App\Mcp\Tools\ArchiveProduct;
@@ -14,6 +17,7 @@ use App\Models\AuditLog;
 use App\Models\Product;
 use App\Models\User;
 use App\Support\Catalog\ProductImporter;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 
@@ -127,4 +131,74 @@ it('archives and restores from the product edit page, and only admins can delete
     Livewire::test(EditProduct::class, ['record' => $product->getRouteKey()])
         ->callAction('restore');
     expect($product->fresh()->trashed())->toBeFalse();
+});
+
+function panelUser(string $role): User
+{
+    return User::factory()->create(['role' => $role, 'is_active' => true]);
+}
+
+it('shows restore and permanent delete only on archived rows of the product table', function () {
+    $active = Product::create(['name' => 'Palu Aktif', 'slug' => 'palu-aktif']);
+    $archived = Product::create(['name' => 'Palu Arsip', 'slug' => 'palu-arsip']);
+    $archived->delete();
+
+    $this->actingAs(panelUser('admin'));
+    Livewire::test(ListProducts::class)
+        ->assertActionHidden(TestAction::make('restore')->table($active))
+        ->assertActionHidden(TestAction::make('forceDelete')->table($active))
+        // Filter Arsip → "Hanya arsip" (TrashedFilter false)
+        ->filterTable('trashed', false)
+        ->assertActionVisible(TestAction::make('restore')->table($archived))
+        ->assertActionVisible(TestAction::make('forceDelete')->table($archived));
+});
+
+it('keeps restore from contributors and permanent delete from non-admins even on archived products', function () {
+    $archived = Product::create(['name' => 'Palu Arsip', 'slug' => 'palu-arsip']);
+    $archived->delete();
+
+    $this->actingAs(panelUser('contributor'));
+    Livewire::test(ListProducts::class)->filterTable('trashed', false)
+        ->assertActionHidden(TestAction::make('restore')->table($archived));
+
+    $this->actingAs(panelUser('editor'));
+    Livewire::test(ListProducts::class)->filterTable('trashed', false)
+        ->assertActionVisible(TestAction::make('restore')->table($archived))
+        ->assertActionHidden(TestAction::make('forceDelete')->table($archived));
+});
+
+it('shows archive on active records and restore on archived records in the edit page header', function () {
+    $product = Product::create(['name' => 'Meteran', 'slug' => 'meteran']);
+    $this->actingAs(panelUser('admin'));
+
+    Livewire::test(EditProduct::class, ['record' => $product->getRouteKey()])
+        ->assertActionVisible('delete')
+        ->assertActionHidden('restore')
+        ->assertActionHidden('forceDelete');
+
+    $product->delete();
+    Livewire::test(EditProduct::class, ['record' => $product->getRouteKey()])
+        ->assertActionHidden('delete')
+        ->assertActionVisible('restore')
+        ->assertActionVisible('forceDelete');
+});
+
+it('applies the same archive visibility to articles', function () {
+    $active = Article::create(['title' => 'Artikel Aktif', 'slug' => 'artikel-aktif', 'content' => '<p>x</p>']);
+    $archived = Article::create(['title' => 'Artikel Arsip', 'slug' => 'artikel-arsip', 'content' => '<p>x</p>']);
+    $archived->delete();
+    $this->actingAs(panelUser('admin'));
+
+    Livewire::test(ListArticles::class)
+        ->assertActionHidden(TestAction::make('restore')->table($active))
+        ->assertActionHidden(TestAction::make('forceDelete')->table($active))
+        ->filterTable('trashed', false)
+        ->assertActionVisible(TestAction::make('restore')->table($archived));
+
+    Livewire::test(EditArticle::class, ['record' => $active->getRouteKey()])
+        ->assertActionHidden('restore')
+        ->assertActionVisible('delete');
+    Livewire::test(EditArticle::class, ['record' => $archived->getRouteKey()])
+        ->assertActionVisible('restore')
+        ->assertActionHidden('delete');
 });
