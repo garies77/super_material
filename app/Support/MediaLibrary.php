@@ -7,6 +7,8 @@ use App\Filament\Support\ImagePreset;
 use App\Models\AuditLog;
 use App\Models\Media;
 use Filament\Forms\Components\BaseFileUpload;
+use Filament\Forms\Components\FileUpload;
+use Filament\Notifications\Notification;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -40,10 +42,51 @@ class MediaLibrary
         $path = $component->saveUploadedFile($file);
 
         if ($path) {
+            // Batas sisi terpanjang 1200 px, atau ukuran preset section bila lebih besar (mis. latar hero 1920 px)
+            $presetSide = $component instanceof FileUpload
+                ? max((int) $component->getImageResizeTargetWidth(), (int) $component->getImageResizeTargetHeight())
+                : 0;
+            $path = self::optimize($path, max(WebpOptimizer::MAX_SIDE, $presetSide), $file->getClientOriginalName(), notify: true);
             self::register($path, $file->getClientOriginalName());
         }
 
         return $path;
+    }
+
+    /**
+     * Gambar baru otomatis diubah ke WebP ringan (WebpOptimizer) bila disarankan: bukan WebP, lebih lebar dari batas,
+     * atau lebih besar dari ±120 KB. Hasil yang identik dengan gambar pustaka yang sudah ada memakai berkas lama.
+     * Di panel admin, admin diberi tahu hasilnya lewat notifikasi.
+     */
+    private static function optimize(string $path, int $maxSide, ?string $label, bool $notify = false): string
+    {
+        $disk = Storage::disk(Media::DISK);
+        $before = @getimagesize($disk->path($path)) ?: null;
+        $bytes = (int) $disk->size($path);
+
+        if (! $before || ! WebpOptimizer::isRecommended((string) ($before['mime'] ?? ''), $bytes, [$before[0], $before[1]], $maxSide)) {
+            return $path;
+        }
+
+        $newPath = WebpOptimizer::convert($path, $maxSide);
+        if ($newPath === $path && ($before['mime'] ?? '') !== 'image/webp') {
+            return $path;
+        }
+
+        if (($existing = self::findDuplicate($disk->path($newPath))) && $existing->path !== $newPath) {
+            $disk->delete($newPath);
+
+            return $existing->path;
+        }
+
+        if ($notify) {
+            $after = @getimagesize($disk->path($newPath)) ?: [0, 0];
+            Notification::make()->success()->title('Gambar dioptimalkan ke WebP')
+                ->body(($label ?: basename($path)).' → '.$after[0].'×'.$after[1].' px · '.number_format($disk->size($newPath) / 1024, 0, ',', '.').' KB (sebelumnya '.number_format($bytes / 1024, 0, ',', '.').' KB)')
+                ->send();
+        }
+
+        return $newPath;
     }
 
     /**
@@ -59,6 +102,8 @@ class MediaLibrary
         }
 
         $path = $file->storeAs($directory, DescriptiveFileName::for($file, $nameSource, $directory, $suffix), Media::DISK);
+        // Jalur non-form (API, MCP, impor): tetap dioptimalkan, tanpa notifikasi panel
+        $path = self::optimize($path, WebpOptimizer::MAX_SIDE, $file->getClientOriginalName());
         self::register($path, $file->getClientOriginalName());
 
         return $path;

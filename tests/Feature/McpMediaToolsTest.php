@@ -55,9 +55,9 @@ it('downloads a product photo from a url and stores it like an admin upload', fu
     ])->assertOk()->assertStructuredContentPath('product.media.0.alt', 'Palu kambing 16 oz');
 
     $media = $product->media()->sole();
-    expect($media->path)->toBe('products/palu-kambing-1.png')
+    expect($media->path)->toBe('products/palu-kambing-1.webp')
         ->and(AuditLog::where('action', 'product.media_added')->exists())->toBeTrue();
-    Storage::disk('public')->assertExists('products/palu-kambing-1.png');
+    Storage::disk('public')->assertExists('products/palu-kambing-1.webp');
 });
 
 it('refuses urls that are not public https or that redirect inside the network', function (string $url, string $message) {

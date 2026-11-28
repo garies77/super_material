@@ -196,7 +196,7 @@ class MarketplaceExport
      * Naikkan batas memori sementara bila foto butuh lebih dari batas saat ini. Batas 1 GB: foto yang lebih
      * besar dari itu (±150 megapiksel) dilewati agar satu foto tidak menggagalkan seluruh unduhan.
      */
-    private static function ensureMemoryFor(int $pixels): bool
+    public static function ensureMemoryFor(int $pixels): bool
     {
         $needed = memory_get_usage() + ($pixels * 5) + (self::PHOTO_SIZE * self::PHOTO_SIZE * 5) + 32 * 1024 * 1024;
         $limit = self::bytes((string) ini_get('memory_limit'));

@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Support\Catalog\ProductImporter;
 use App\Support\MediaLibrary;
 use App\Support\MediaUsage;
+use App\Support\WebpOptimizer;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -207,7 +208,7 @@ it('saves the area cut in the image editor as a new library image and keeps the 
         ->assertHasNoTableActionErrors()
         ->assertNotified();
 
-    $copy = Media::firstWhere('path', 'products/foto-potong-1200x675.jpg');
+    $copy = Media::firstWhere('path', 'products/foto-potong-1200x675.webp');
 
     expect($copy)->not->toBeNull()
         ->and([$copy->width, $copy->height])->toBe([1200, 675])
@@ -531,11 +532,11 @@ it('uploads several images at once from the media library page', function () {
     Livewire::test(ManageMedia::class)
         ->callAction('upload', ['files' => [
             UploadedFile::fake()->image('Semen Gresik 40kg.jpg', 300, 300),
-            UploadedFile::fake()->image('bata-ringan.png', 300, 300),
+            UploadedFile::fake()->image('bata-ringan.png', 300, 200),
         ]])
         ->assertHasNoActionErrors();
 
-    expect(Media::orderBy('path')->pluck('path')->all())->toBe(['media/bata-ringan-1.png', 'media/semen-gresik-40kg-1.jpg']);
+    expect(Media::orderBy('path')->pluck('path')->all())->toBe(['media/bata-ringan-1.webp', 'media/semen-gresik-40kg-1.webp']);
 });
 
 it('crops a square library image to 1.91:1 for the Open Graph field', function () {
@@ -607,4 +608,60 @@ it('crops a library image at the frame position and zoom the admin chose', funct
     expect($path)->toBe('products/persegi-600x315-f0-20-z200.webp')
         ->and(getimagesize(Storage::disk('public')->path($path))[0])->toBe(600)
         ->and($media->refresh()->path)->toBe('products/persegi.jpg'); // gambar asli tidak berubah
+});
+
+/** Foto bergradasi (bukan polos) agar hasil WebP mendekati foto asli, bukan berkas super kecil. */
+function gradientPng(int $width, int $height, bool $transparentCorner = false): UploadedFile
+{
+    $image = imagecreatetruecolor($width, $height);
+    imagesavealpha($image, true);
+    for ($x = 0; $x < $width; $x += 4) {
+        imagefilledrectangle($image, $x, 0, $x + 3, $height, imagecolorallocate($image, $x % 256, (int) ($x / 3) % 256, 120));
+    }
+    if ($transparentCorner) {
+        imagealphablending($image, false);
+        imagefilledrectangle($image, 0, 0, 49, 49, imagecolorallocatealpha($image, 0, 0, 0, 127));
+    }
+    ob_start();
+    imagepng($image);
+
+    return UploadedFile::fake()->createWithContent('foto-besar.png', (string) ob_get_clean());
+}
+
+it('converts a large photo uploaded through an admin form to a light webp and tells the admin', function () {
+    Livewire::test(ManageBrands::class)
+        ->callAction('create', ['name' => 'Holcim', 'slug' => 'holcim', 'logo' => gradientPng(2400, 1600)])
+        ->assertHasNoActionErrors()
+        ->assertNotified('Gambar dioptimalkan ke WebP');
+
+    $logo = Brand::firstWhere('slug', 'holcim')->logo;
+    $info = getimagesize(Storage::disk('public')->path($logo));
+
+    expect($logo)->toEndWith('.webp')
+        ->and([$info[0], $info[1], $info['mime']])->toBe([1200, 800, 'image/webp'])
+        ->and(Storage::disk('public')->size($logo))->toBeLessThanOrEqual(WebpOptimizer::TARGET_BYTES)
+        ->and(Storage::disk('public')->files('brands'))->toBe([$logo]) // PNG asli tidak ikut tersimpan
+        ->and(Media::firstWhere('path', $logo)?->mime_type)->toBe('image/webp');
+});
+
+it('keeps transparency, never enlarges, and respects a wider section preset', function () {
+    Storage::disk('public')->put('pages/logo.png', gradientPng(600, 400, transparentCorner: true)->getContent());
+    Storage::disk('public')->put('pages/hero.png', gradientPng(3000, 1000)->getContent());
+
+    $logo = WebpOptimizer::convert('pages/logo.png');
+    $hero = WebpOptimizer::convert('pages/hero.png', 1920);
+    $logoImage = imagecreatefromwebp(Storage::disk('public')->path($logo));
+
+    expect($logo)->toBe('pages/logo.webp')
+        ->and(getimagesize(Storage::disk('public')->path($logo))[0])->toBe(600)          // tidak diperbesar
+        ->and((imagecolorat($logoImage, 10, 10) >> 24) & 0x7F)->toBeGreaterThan(100)     // pojok tetap transparan
+        ->and(getimagesize(Storage::disk('public')->path($hero))[0])->toBe(1920)
+        ->and(Storage::disk('public')->exists('pages/logo.png'))->toBeFalse();
+});
+
+it('leaves svg files and small webp images as they are', function () {
+    expect(WebpOptimizer::isRecommended('image/svg+xml', 500_000, null))->toBeFalse()
+        ->and(WebpOptimizer::isRecommended('image/webp', 60 * 1024, [1000, 1000]))->toBeFalse()
+        ->and(WebpOptimizer::isRecommended('image/webp', 300 * 1024, [1000, 1000]))->toBeTrue()
+        ->and(WebpOptimizer::isRecommended('image/jpeg', 40 * 1024, [800, 800]))->toBeTrue();
 });
