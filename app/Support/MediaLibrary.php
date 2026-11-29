@@ -7,10 +7,13 @@ use App\Filament\Support\ImagePreset;
 use App\Models\AuditLog;
 use App\Models\Media;
 use Filament\Forms\Components\BaseFileUpload;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Throwable;
 
 /**
  * Pustaka media: mendaftarkan berkas gambar di disk publik dan mencegah unggahan ganda.
@@ -155,6 +158,102 @@ class MediaLibrary
      * Hapus berkas pustaka beserta thumbnail-nya. Pemanggil wajib memastikan berkas tidak dipakai
      * (MediaUsage); fungsi ini sendiri tidak memeriksa pemakaian.
      */
+    /**
+     * Ganti nama berkas gambar di server (untuk SEO gambar), lalu perbarui semua konten yang memakainya
+     * (produk, artikel, halaman, beranda, pengaturan, dll. lewat MediaUsage). Berkas tetap di folder yang sama.
+     * Bila konten gagal diperbarui, berkas dikembalikan ke nama lama.
+     */
+    public static function rename(Media $media, string $newName): Media
+    {
+        $directory = dirname($media->path) === '.' ? '' : dirname($media->path);
+        $currentStem = preg_replace('/-\d+$/', '', pathinfo($media->path, PATHINFO_FILENAME));
+
+        // Nama sama (setelah dirapikan jadi slug) = tidak perlu memindahkan berkas
+        if (Str::slug($newName) === '' || Str::slug($newName) === $currentStem) {
+            return $media;
+        }
+
+        $newPath = ltrim($directory.'/'.DescriptiveFileName::named($newName, pathinfo($media->path, PATHINFO_EXTENSION), $directory), '/');
+        $disk = Storage::disk(Media::DISK);
+        $old = clone $media;
+
+        $disk->move($old->path, $newPath);
+
+        try {
+            DB::transaction(function () use ($media, $old, $newPath): void {
+                $media->update([
+                    'path' => $newPath,
+                    'name' => basename($newPath),
+                    // Thumbnail yang menunjuk berkas asli ikut pindah; thumbnail turunan (derivatives/) tetap berlaku
+                    'thumbnail_path' => $media->thumbnail_path === $old->path ? $newPath : $media->thumbnail_path,
+                ]);
+                MediaUsage::replace($old, $media);
+            });
+        } catch (Throwable $e) {
+            $disk->move($newPath, $old->path);
+
+            throw $e;
+        }
+
+        AuditLog::record(request(), 'media.renamed', $media, ['from' => $old->path, 'to' => $newPath]);
+
+        return $media;
+    }
+
+    /** Gambar pustaka yang disarankan dioptimalkan: JPG/PNG, atau WebP yang masih lebar/berat. */
+    public static function webpCandidates(): Builder
+    {
+        $max = WebpOptimizer::MAX_SIDE;
+
+        return Media::query()->where(fn ($q) => $q->whereIn('mime_type', ['image/jpeg', 'image/png'])
+            ->orWhere(fn ($webp) => $webp->where('mime_type', 'image/webp')
+                ->where(fn ($big) => $big->where('size', '>', WebpOptimizer::TARGET_BYTES)->orWhere('width', '>', $max)->orWhere('height', '>', $max))));
+    }
+
+    /**
+     * Optimalkan gambar pustaka menjadi WebP ringan (WebpOptimizer), lalu perbarui semua konten yang memakainya.
+     * Berkas asli dihapus hanya setelah data dan konten berhasil diperbarui; bila gagal, salinan WebP dibuang.
+     * Null bila gambar tidak perlu atau tidak bisa dioptimalkan.
+     */
+    public static function optimizeToWebp(Media $media): ?Media
+    {
+        $disk = Storage::disk(Media::DISK);
+        if (! $disk->exists($media->path)
+            || ! WebpOptimizer::isRecommended((string) $media->mime_type, (int) $media->size, [(int) $media->width, (int) $media->height])
+            || ! ($newPath = WebpOptimizer::convert($media->path))) {
+            return null;
+        }
+
+        $old = clone $media;
+        $absolute = $disk->path($newPath);
+        $dimensions = @getimagesize($absolute) ?: [null, null];
+
+        try {
+            DB::transaction(function () use ($media, $old, $newPath, $absolute, $dimensions, $disk): void {
+                $media->update([
+                    'path' => $newPath,
+                    'name' => basename($newPath),
+                    'mime_type' => 'image/webp',
+                    'size' => (int) $disk->size($newPath),
+                    'width' => $dimensions[0],
+                    'height' => $dimensions[1],
+                    'hash' => hash_file('sha256', $absolute),
+                    'thumbnail_path' => $media->thumbnail_path === $old->path ? $newPath : $media->thumbnail_path,
+                ]);
+                MediaUsage::replace($old, $media);
+            });
+        } catch (Throwable $e) {
+            $disk->delete($newPath);
+
+            throw $e;
+        }
+
+        $disk->delete($old->path);
+        AuditLog::record(request(), 'media.optimized', $media, ['from' => $old->path, 'to' => $newPath, 'bytes_before' => $old->size, 'bytes_after' => $media->size]);
+
+        return $media;
+    }
+
     public static function delete(Media $media): void
     {
         $disk = Storage::disk(Media::DISK);
