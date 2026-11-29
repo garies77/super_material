@@ -10,6 +10,7 @@ use App\Models\PageViewStat;
 use App\Models\Product;
 use App\Models\SalesChannel;
 use App\Models\SearchStat;
+use App\Models\UtmVisit;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -96,22 +97,53 @@ class ReportMetrics
     }
 
     /**
-     * Klik yang membawa parameter UTM (kampanye/iklan/tautan promosi).
+     * Kampanye ber-UTM (iklan email, tautan promosi): kunjungan halaman ber-utm_source, klik tombol beli, dan CTR
+     * (klik ÷ kunjungan, persen; null bila belum ada kunjungan), per sumber/medium/kampanye dengan rincian utm_content.
+     * Kampanye yang baru punya kunjungan tetap muncul dengan 0 klik.
      *
-     * @return Collection<string, array{source: string, medium: string, campaign: string, clicks: int}>
+     * @return Collection<string, array{source: string, medium: string, campaign: string, visits: int, clicks: int, ctr: ?float, contents: list<array{content: string, visits: int, clicks: int, ctr: ?float}>}>
      */
     public static function utmCampaigns(ReportPeriod $period): Collection
     {
-        return self::clickQuery($period)->whereNotNull('utm_source')
-            ->groupBy('utm_source', 'utm_medium', 'utm_campaign')
-            ->selectRaw('utm_source, utm_medium, utm_campaign, count(*) as clicks')
-            ->orderByDesc('clicks')->toBase()->get()
-            ->mapWithKeys(fn ($row, int $i) => ["u{$i}" => [
-                'source' => $row->utm_source,
-                'medium' => $row->utm_medium ?: '—',
-                'campaign' => $row->utm_campaign ?: '—',
-                'clicks' => (int) $row->clicks,
-            ]]);
+        $select = 'utm_source, utm_medium, utm_campaign, utm_content, count(*) as total';
+        $dimensions = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content'];
+        $counts = [
+            'visits' => UtmVisit::query()->whereBetween('created_at', $period->utcRange())
+                ->groupBy($dimensions)->selectRaw($select)->toBase()->get(),
+            'clicks' => self::clickQuery($period)->whereNotNull('utm_source')
+                ->groupBy($dimensions)->selectRaw($select)->toBase()->get(),
+        ];
+
+        $campaigns = [];
+        foreach ($counts as $metric => $rows) {
+            foreach ($rows as $row) {
+                $key = implode("\n", [$row->utm_source, $row->utm_medium, $row->utm_campaign]);
+                $content = (string) $row->utm_content;
+                $campaigns[$key] ??= [
+                    'source' => $row->utm_source,
+                    'medium' => $row->utm_medium ?: '—',
+                    'campaign' => $row->utm_campaign ?: '—',
+                    'visits' => 0,
+                    'clicks' => 0,
+                    'contents' => [],
+                ];
+                $campaigns[$key]['contents'][$content] ??= ['content' => $content !== '' ? $content : '—', 'visits' => 0, 'clicks' => 0];
+                $campaigns[$key][$metric] += (int) $row->total;
+                $campaigns[$key]['contents'][$content][$metric] += (int) $row->total;
+            }
+        }
+
+        $withCtr = fn (array $row) => [...$row, 'ctr' => LinkReportMetrics::ctr($row['clicks'], $row['visits'])];
+
+        return collect($campaigns)
+            ->map(fn (array $row) => [
+                ...$withCtr(array_diff_key($row, ['contents' => true])),
+                'contents' => collect($row['contents'])->map($withCtr)
+                    ->sortBy([['clicks', 'desc'], ['visits', 'desc'], ['content', 'asc']])->values()->all(),
+            ])
+            ->sortBy([['clicks', 'desc'], ['visits', 'desc'], ['source', 'asc'], ['campaign', 'asc']])
+            ->values()
+            ->mapWithKeys(fn (array $row, int $i) => ["u{$i}" => $row]);
     }
 
     /**

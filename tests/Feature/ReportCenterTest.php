@@ -96,7 +96,8 @@ it('groups clicks by page type, UTM campaign and the article they came from', fu
     $period = ReportPeriod::fromFilters(['period' => '7d']);
 
     expect(ReportMetrics::clickOrigins($period)->pluck('clicks', 'origin')->all())->toEqualCanonicalizing(['Artikel' => 2, 'Halaman produk' => 1, 'Beranda' => 1])
-        ->and(ReportMetrics::utmCampaigns($period)->values()->all())->toBe([['source' => 'instagram', 'medium' => '—', 'campaign' => 'promo-oktober', 'clicks' => 1]])
+        ->and(ReportMetrics::utmCampaigns($period)->values()->all())->toBe([['source' => 'instagram', 'medium' => '—', 'campaign' => 'promo-oktober', 'visits' => 0, 'clicks' => 1, 'ctr' => null,
+            'contents' => [['content' => '—', 'visits' => 0, 'clicks' => 1, 'ctr' => null]]]])
         ->and(ReportMetrics::articlesDrivingClicks($period)->values()->all())->toBe([['title' => 'Cara memilih semen', 'slug' => 'cara-memilih-semen', 'clicks' => 2]]);
 });
 

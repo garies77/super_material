@@ -12,7 +12,7 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Sumber trafik: tayangan harian, halaman asal klik, kampanye UTM, kinerja artikel, pencarian pengunjung teratas, dan pencarian tanpa hasil (ide konten/produk baru).')]
+#[Description('Sumber trafik: tayangan harian, halaman asal klik, kampanye UTM (kunjungan, klik, CTR persen, rincian per utm_content), kinerja artikel, pencarian pengunjung teratas, dan pencarian tanpa hasil (ide konten/produk baru).')]
 #[IsReadOnly]
 class GetTrafficReport extends AbilityTool
 {

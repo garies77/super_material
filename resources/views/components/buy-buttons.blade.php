@@ -1,6 +1,6 @@
 @props(['product', 'channels', 'compact' => false])
 @php
-    $utm = request()->only(['utm_source', 'utm_medium', 'utm_campaign']);
+    $utm = \App\Support\Reports\UtmTracker::current();
 @endphp
 <div class="{{ $compact ? 'flex gap-2' : 'flex flex-col gap-2.5' }}">
     @foreach($channels as $channel)

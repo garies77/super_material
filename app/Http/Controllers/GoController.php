@@ -6,6 +6,7 @@ use App\Models\ClickEvent;
 use App\Models\Product;
 use App\Models\SalesChannel;
 use App\Support\BotDetector;
+use App\Support\Reports\UtmTracker;
 use Illuminate\Http\Request;
 
 /**
@@ -34,6 +35,8 @@ class GoController extends Controller
 
         $ua = (string) $request->userAgent();
         $isBot = BotDetector::isBot($ua);
+        // UTM dari tautan; bila tautan tak membawanya, pakai UTM yang diingat sesi sejak pengunjung mendarat
+        $utm = UtmTracker::current($request);
 
         // Tidak menyimpan IP mentah; user agent hanya dipotong ringkas.
         ClickEvent::create([
@@ -42,9 +45,10 @@ class GoController extends Controller
             'sales_channel_id' => $channel->id,
             'page_url' => mb_substr((string) $request->headers->get('referer'), 0, 2000) ?: null,
             'referrer' => mb_substr((string) $request->query('ref'), 0, 2000) ?: null,
-            'utm_source' => mb_substr((string) $request->query('utm_source'), 0, 255) ?: null,
-            'utm_medium' => mb_substr((string) $request->query('utm_medium'), 0, 255) ?: null,
-            'utm_campaign' => mb_substr((string) $request->query('utm_campaign'), 0, 255) ?: null,
+            'utm_source' => $utm['utm_source'] ?? null,
+            'utm_medium' => $utm['utm_medium'] ?? null,
+            'utm_campaign' => $utm['utm_campaign'] ?? null,
+            'utm_content' => $utm['utm_content'] ?? null,
             'user_agent' => mb_substr($ua, 0, 120),
             'is_bot' => $isBot,
             'created_at' => now(),
