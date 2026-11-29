@@ -60,7 +60,7 @@ class ReportController extends ApiController
     /**
      * Sumber trafik
      *
-     * Ability: reports:read. Tayangan harian, halaman asal klik, kampanye UTM, artikel, dan pencarian pengunjung.
+     * Ability: reports:read. Tayangan harian, halaman asal klik, kampanye UTM (kunjungan, klik, CTR persen, rincian per utm_content), artikel, dan pencarian pengunjung.
      *
      * @queryParam filter[date_from] string Tanggal awal Y-m-d.
      * @queryParam filter[date_to] string Tanggal akhir Y-m-d.

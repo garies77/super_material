@@ -20,11 +20,11 @@ class ListClickEvents extends ListRecords
 
                     return response()->streamDownload(function () use ($query) {
                         $out = fopen('php://output', 'w');
-                        fputcsv($out, ['waktu', 'produk', 'kategori', 'kanal', 'halaman_asal', 'referrer', 'utm_source', 'utm_medium', 'utm_campaign', 'bot']);
+                        fputcsv($out, ['waktu', 'produk', 'kategori', 'kanal', 'halaman_asal', 'referrer', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'bot']);
                         $query->reorder('id')->chunk(1000, function ($rows) use ($out) {
                             foreach ($rows as $r) {
                                 // referrer & utm_* berasal dari query string pengunjung: cegah formula injection
-                                fputcsv($out, CsvCell::row([$r->created_at, $r->product?->name, $r->product?->category?->name, $r->channel?->name, $r->page_url, $r->referrer, $r->utm_source, $r->utm_medium, $r->utm_campaign, $r->is_bot ? 1 : 0]));
+                                fputcsv($out, CsvCell::row([$r->created_at, $r->product?->name, $r->product?->category?->name, $r->channel?->name, $r->page_url, $r->referrer, $r->utm_source, $r->utm_medium, $r->utm_campaign, $r->utm_content, $r->is_bot ? 1 : 0]));
                             }
                         });
                         fclose($out);

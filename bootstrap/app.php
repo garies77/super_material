@@ -8,6 +8,7 @@ use App\Http\Middleware\EnsureApiAbility;
 use App\Http\Middleware\ForceHttps;
 use App\Http\Middleware\HandleRedirects;
 use App\Http\Middleware\LogApiRequest;
+use App\Http\Middleware\TrackUtmVisits;
 use App\Support\Api\ApiError;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -34,7 +35,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
         $middleware->web(
             prepend: [HandleRedirects::class],
-            append: [AddRobotsTag::class],
+            append: [AddRobotsTag::class, TrackUtmVisits::class],
         );
         $middleware->api(prepend: [LogApiRequest::class]);
         $middleware->append(ApplySecurityHeaders::class);

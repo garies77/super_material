@@ -19,6 +19,8 @@
 
     $marketplaceChannels = $channels->reject->isWhatsapp()->values();
     $whatsappChannel = $channels->first->isWhatsapp();
+    // UTM halaman/sesi ikut ke semua tautan beli /go/ agar klik tercatat di laporan kampanye
+    $utm = \App\Support\Reports\UtmTracker::current();
 
     // Prepare JSON for interactive gallery and variants
     // Galeri memakai turunan WebP sesuai ukuran tampil (berkas asli bisa ratusan KB); gambar eksternal/SVG tetap apa adanya
@@ -240,7 +242,7 @@
             hasVariants: @json($activeVariants->isNotEmpty()),
             waNumber: @json($product->whatsappNumber()),
             {{-- Lewat /go/ agar klik WhatsApp tercatat di statistik seperti kanal marketplace --}}
-            waGoUrl: @json($whatsappChannel ? route('go', ['product' => $product->slug, 'channel' => $whatsappChannel->slug]) : null),
+            waGoUrl: @json($whatsappChannel ? route('go', ['product' => $product->slug, 'channel' => $whatsappChannel->slug] + $utm) : null),
             marketplaceChannels: @json($marketplaceChannels->map(fn($c) => ['name' => $c->name, 'slug' => $c->slug, 'color' => $c->color])),
         };
     </script>
@@ -694,9 +696,9 @@
 
             <div class="mt-4 space-y-3" id="channel-links-container">
                 @foreach($marketplaceChannels as $channel)
-                    <a href="{{ route('go', ['product' => $product->slug, 'channel' => $channel->slug]) }}"
+                    <a href="{{ route('go', ['product' => $product->slug, 'channel' => $channel->slug] + $utm) }}"
                        target="_blank" rel="nofollow sponsored noopener"
-                       data-base-href="{{ route('go', ['product' => $product->slug, 'channel' => $channel->slug]) }}"
+                       data-base-href="{{ route('go', ['product' => $product->slug, 'channel' => $channel->slug] + $utm) }}"
                        class="channel-redirect-btn group flex items-center justify-between rounded-2xl p-3 text-white shadow-md transition-all hover:scale-[1.02] hover:shadow-lg"
                        style="background-color: {{ $channel->color }}">
                         <div class="flex items-center gap-3.5">
