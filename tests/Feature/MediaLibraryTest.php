@@ -669,6 +669,51 @@ it('optimizes every heavy library image in one step and skips light webp and svg
         ->and(MediaLibrary::webpCandidates()->count())->toBe(0);
 });
 
+it('optimizes only the images marked in select mode, skipping ones that are already light', function () {
+    $picked = MediaLibrary::register(webpSourceImage('media/dipilih.png', 1800, 1200));
+    $notPicked = MediaLibrary::register(webpSourceImage('media/tidak-dipilih.jpg', 1500, 1500, 'jpg'));
+    $light = libraryImage('media/ringan.webp', UploadedFile::fake()->image('ringan.webp', 600, 600));
+
+    Livewire::test(ManageMedia::class)
+        ->callAction('select')
+        ->set('selectedMediaIds', [$picked->id, $light->id])
+        ->callAction('optimizeSelected')
+        ->assertNotified('1 gambar dioptimalkan ke WebP')
+        ->assertSet('isSelectingMedia', false)
+        ->assertSet('selectedMediaIds', []);
+
+    expect($picked->refresh()->path)->toBe('media/dipilih.webp')
+        ->and($notPicked->refresh()->path)->toBe('media/tidak-dipilih.jpg')
+        ->and($light->refresh()->path)->toBe('media/ringan.webp');
+});
+
+it('warns instead of optimizing when nothing is selected', function () {
+    $media = MediaLibrary::register(webpSourceImage('media/foto.png', 1800, 1200));
+
+    Livewire::test(ManageMedia::class)
+        ->callAction('select')
+        ->callAction('optimizeSelected')
+        ->assertNotified('Belum ada gambar yang dipilih');
+
+    expect($media->refresh()->mime_type)->toBe('image/png');
+});
+
+it('lets contributors optimize only their own selected uploads', function () {
+    $others = MediaLibrary::register(webpSourceImage('media/milik-admin.png', 1800, 1200));
+    $this->actingAs(User::factory()->create(['role' => 'contributor', 'is_active' => true]));
+    $own = MediaLibrary::register(webpSourceImage('media/punya-saya.png', 1800, 1200));
+
+    // ID milik orang lain yang diselipkan lewat browser tetap ditolak server
+    Livewire::test(ManageMedia::class)
+        ->callAction('select')
+        ->set('selectedMediaIds', [$own->id, $others->id])
+        ->callAction('optimizeSelected')
+        ->assertNotified('1 gambar dioptimalkan ke WebP');
+
+    expect($own->refresh()->mime_type)->toBe('image/webp')
+        ->and($others->refresh()->mime_type)->toBe('image/png');
+});
+
 it('turns phone photos upright using their exif orientation', function () {
     $path = webpSourceImage('media/potret.jpg', 1600, 1200, 'jpg');
     // Sisipkan EXIF Orientation = 6 (kamera HP: tampil diputar 90° searah jarum jam)

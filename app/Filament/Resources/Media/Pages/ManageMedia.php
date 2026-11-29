@@ -19,7 +19,7 @@ class ManageMedia extends ManageRecords
 {
     protected static string $resource = MediaResource::class;
 
-    /** Mode pilih untuk hapus: klik kartu menandai gambar (bingkai merah) alih-alih membuka detail. */
+    /** Mode pilih (untuk dioptimalkan ke WebP atau dihapus): klik kartu menandai gambar (bingkai merah) alih-alih membuka detail. */
     public bool $isSelectingMedia = false;
 
     /**
@@ -64,7 +64,8 @@ class ManageMedia extends ManageRecords
             // Optimasi massal opsional; unggahan baru tidak diubah otomatis
             Action::make('optimizeAllWebp')
                 ->label('Optimalkan ke WebP')->icon(Heroicon::OutlinedSparkles)->color('gray')
-                ->visible(fn () => MediaResource::canDeleteMedia() && MediaLibrary::webpCandidates()->exists())
+                // Disembunyikan dalam mode pilih agar tidak tertukar dengan "Optimalkan terpilih"
+                ->visible(fn () => ! $this->isSelectingMedia && MediaResource::canDeleteMedia() && MediaLibrary::webpCandidates()->exists())
                 ->requiresConfirmation()->modalIcon(Heroicon::OutlinedSparkles)
                 ->modalHeading('Optimalkan gambar ke WebP?')
                 ->modalDescription(function (): string {
@@ -121,8 +122,56 @@ class ManageMedia extends ManageRecords
                     $this->selectedMediaIds = [];
                 }),
 
+            // Gambar terpilih: hanya yang masih berat (webpCandidates) dan boleh diubah pengguna ini; sisa di atas batas tetap terpilih
+            Action::make('optimizeSelected')
+                ->label('Optimalkan terpilih')
+                ->icon(Heroicon::OutlinedSparkles)->color('gray')
+                ->visible(fn () => $this->isSelectingMedia && MediaResource::canSelectMediaToDelete())
+                ->requiresConfirmation()->modalIcon(Heroicon::OutlinedSparkles)
+                ->modalHeading(fn () => 'Optimalkan '.count($this->selectedMediaIds).' gambar terpilih ke WebP?')
+                ->modalDescription('Diubah ke WebP maks. 1200 px, ±60–120 KB; konten yang memakainya ikut diperbarui dan alamat lamanya tidak berlaku lagi. '
+                    .'Gambar yang sudah ringan, SVG, atau bukan unggahan Anda dilewati. Maksimal '.self::WEBP_BATCH.' gambar per sekali jalan.')
+                ->modalSubmitActionLabel('Optimalkan sekarang')
+                ->action(function (): void {
+                    $ids = array_values(array_filter(array_map('intval', $this->selectedMediaIds)));
+
+                    if ($ids === []) {
+                        Notification::make()->title('Belum ada gambar yang dipilih')->body('Klik gambar yang ingin dioptimalkan dulu.')->warning()->send();
+
+                        return;
+                    }
+
+                    @set_time_limit(300);
+                    $candidates = MediaLibrary::webpCandidates()->whereKey($ids)->orderByDesc('size')->get()
+                        ->filter(fn (Media $media) => MediaResource::canEditMedia($media))->values();
+                    $batch = $candidates->take(self::WEBP_BATCH);
+                    $remaining = $candidates->slice(self::WEBP_BATCH)->values();
+                    [$done, $before, $after] = [0, 0, 0];
+
+                    foreach ($batch as $media) {
+                        $size = (int) $media->size;
+                        if ($result = MediaLibrary::optimizeToWebp($media)) {
+                            [$done, $before, $after] = [$done + 1, $before + $size, $after + (int) $result->size];
+                        }
+                    }
+
+                    $skipped = count($ids) - $candidates->count();
+                    $failed = $batch->count() - $done;
+                    Notification::make()->success()->title("{$done} gambar dioptimalkan ke WebP")
+                        ->body(collect([
+                            $done ? 'Hemat '.number_format(($before - $after) / 1048576, 1, ',', '.').' MB.' : null,
+                            $skipped ? "{$skipped} gambar dilewati karena sudah ringan, SVG, atau bukan unggahan Anda." : null,
+                            $failed ? "{$failed} gambar tidak bisa diproses server." : null,
+                            $remaining->isNotEmpty() ? $remaining->count().' gambar terpilih belum diproses; klik "Optimalkan terpilih" lagi.' : null,
+                        ])->filter()->implode(' ') ?: null)
+                        ->send();
+
+                    $this->selectedMediaIds = $remaining->modelKeys();
+                    $this->isSelectingMedia = $remaining->isNotEmpty();
+                }),
+
             Action::make('select')
-                ->label(fn () => $this->isSelectingMedia ? 'Batal' : 'Pilih untuk dihapus')
+                ->label(fn () => $this->isSelectingMedia ? 'Batal' : 'Pilih gambar')
                 ->icon(fn () => $this->isSelectingMedia ? Heroicon::OutlinedXMark : Heroicon::OutlinedCursorArrowRipple)
                 ->color('gray')
                 ->visible(fn () => MediaResource::canSelectMediaToDelete())
@@ -154,7 +203,7 @@ class ManageMedia extends ManageRecords
     public function getSubheading(): ?string
     {
         return $this->isSelectingMedia
-            ? 'Mode pilih: klik gambar yang ingin dihapus (bingkai merah), lalu klik "Hapus terpilih". Gambar yang masih dipakai konten tidak akan terhapus.'
+            ? 'Mode pilih: klik gambar (bingkai merah), lalu klik "Optimalkan terpilih" untuk mengubahnya ke WebP atau "Hapus terpilih". Gambar yang masih dipakai konten tidak akan terhapus.'
             : null;
     }
 }
