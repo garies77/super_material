@@ -30,7 +30,9 @@ return [
 
     // Sinkron produk ke Google Merchant Center lewat Merchant API (sumber data jenis "Merchant API").
     // Kredensial = file JSON kunci service account; sinkron mati selama salah satu nilai belum diisi.
+    // GOOGLE_MERCHANT_SYNC_ENABLED adalah saklar utama: selama false tidak ada produk yang dikirim/dihapus di Google.
     'google_merchant' => [
+        'enabled' => (bool) env('GOOGLE_MERCHANT_SYNC_ENABLED', false),
         'account_id' => env('GOOGLE_MERCHANT_ACCOUNT_ID'),
         'data_source_id' => env('GOOGLE_MERCHANT_DATA_SOURCE_ID'),
         'credentials' => env('GOOGLE_MERCHANT_CREDENTIALS', storage_path('app/private/google-merchant.json')),

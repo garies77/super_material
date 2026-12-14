@@ -124,6 +124,7 @@
                 $vOffer = array_filter([
                     '@type' => 'Offer',
                     'url' => $product->url() . '?varian=' . $v->slug,
+                    'seller' => ['@id' => url('/').'#organization'],
                     'priceCurrency' => 'IDR',
                     'price' => $vPrice,
                     'priceSpecification' => $priceSpecs,
@@ -164,6 +165,7 @@
             $singleOffer = array_filter([
                 '@type' => 'Offer',
                 'url' => $product->url(),
+                'seller' => ['@id' => url('/').'#organization'],
                 'priceCurrency' => 'IDR',
                 'price' => $singlePrice,
                 'itemCondition' => 'https://schema.org/NewCondition',
@@ -262,7 +264,7 @@
                     <div class="relative aspect-square w-full overflow-hidden rounded-2xl border border-ink-100 bg-[#f8fafc]">
                         {{-- Tag Badge Diskon di Galeri --}}
                         <div id="gallery-discount-badge" class="{{ $initialDiscount ? '' : 'hidden' }} absolute left-3 top-3 z-10 rounded-md bg-rose-500 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide text-white shadow-md">
-                            <span id="gallery-discount-text">-{{ $initialDiscount }}%</span>
+                            <span id="gallery-discount-text">{{ $initialDiscount ? '-'.$initialDiscount.'%' : '' }}</span>
                         </div>
 
                         {{-- Tombol Zoom Lightbox --}}
@@ -392,11 +394,11 @@
 
                             {{-- Badge Diskon Otomatis --}}
                             <span id="price-discount-badge" class="{{ $initialDiscount ? '' : 'hidden' }} rounded bg-rose-500 px-2 py-0.5 text-xs font-bold text-white shadow-sm">
-                                <span id="price-discount-pct">-{{ $initialDiscount }}%</span>
+                                <span id="price-discount-pct">{{ $initialDiscount ? '-'.$initialDiscount.'%' : '' }}</span>
                             </span>
                         </div>
                         <p data-nosnippet class="mt-2 text-xs text-ink-500">
-                            Harga acuan katalog Supermaterial. Harga final dan promo dapat disesuaikan pada kanal marketplace / WhatsApp rekanan.
+                            Dijual oleh {{ \App\Models\Setting::brandName() }}{{ filled(\App\Models\Setting::get('org_name')) && strcasecmp(\App\Models\Setting::get('org_name'), \App\Models\Setting::brandName()) !== 0 ? ' ('.\App\Models\Setting::get('org_name').')' : '' }}. Ongkos kirim dan promo marketplace dihitung saat checkout.
                         </p>
                     </div>
 
@@ -406,14 +408,14 @@
                             <svg viewBox="0 0 24 24" class="h-4 w-4 shrink-0 text-brand-600 mt-0.5" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
                             <div>
                                 <span class="font-semibold text-ink-900">Pengiriman:</span>
-                                <span>{{ $product->shipping_note ?: 'Pengiriman armada toko dari Medan · Estimasi 1-2 hari kerja' }}</span>
+                                <span>{{ $product->shipping_note ?: 'Dikirim dari Medan · Ongkos kirim dihitung saat checkout' }}</span>
                             </div>
                         </div>
                         <div class="flex items-start gap-2.5 pt-2">
                             <svg viewBox="0 0 24 24" class="h-4 w-4 shrink-0 text-brand-600 mt-0.5" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                             <div>
                                 <span class="font-semibold text-ink-900">Jaminan:</span>
-                                <span>{{ $product->guarantee_note ?: '100% Produk Asli Pabrik · Jaminan Kualitas Pabrikan Resmi' }}</span>
+                                <span>{{ $product->guarantee_note ?: 'Produk baru, sesuai foto dan deskripsi' }}</span>
                             </div>
                         </div>
                     </div>
@@ -687,8 +689,8 @@
         <div class="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl sm:p-6">
             <div class="flex items-center justify-between border-b border-ink-100 pb-4">
                 <div>
-                    <h3 id="channel-modal-title" class="font-display text-lg font-extrabold text-ink-950">Pilih Toko Rekanan Resmi</h3>
-                    <p class="text-xs text-ink-500 mt-0.5">Beli di marketplace resmi rekanan Supermaterial</p>
+                    <h3 id="channel-modal-title" class="font-display text-lg font-extrabold text-ink-950">Pilih tempat membeli</h3>
+                    <p class="text-xs text-ink-500 mt-0.5">Semua tautan menuju toko resmi {{ \App\Models\Setting::brandName() }}</p>
                 </div>
                 <button type="button" id="close-channel-modal" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-100 text-ink-600 hover:bg-ink-200" aria-label="Tutup modal">
                     <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -708,7 +710,7 @@
                             </div>
                             <div class="text-left">
                                 <span class="block font-display text-base font-bold leading-tight">Beli di {{ $channel->name }}</span>
-                                <span class="text-[11px] text-white/85 font-medium">Toko Resmi Rekanan · Transaksi Terjamin</span>
+                                <span class="text-[11px] text-white/85 font-medium">Toko resmi {{ \App\Models\Setting::brandName() }}</span>
                             </div>
                         </div>
                         <div class="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 transition group-hover:bg-white/30">

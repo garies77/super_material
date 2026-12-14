@@ -46,12 +46,24 @@ function configureGoogleMerchant(): void
     ]));
 
     config()->set('services.google_merchant', [
+        'enabled' => true,
         'account_id' => '5902937861',
         'data_source_id' => '10793704472',
         'credentials' => $path,
         'content_language' => 'id',
         'feed_label' => 'ID',
     ]);
+}
+
+/**
+ * Tandai produk seeder siap dikirim ke Google tanpa memicu sinkron.
+ */
+function markReadyForGoogle(string $slug): Product
+{
+    $product = Product::where('slug', $slug)->first();
+    $product->updateQuietly(['google_merchant_enabled' => true, 'availability' => 'InStock']);
+
+    return $product->fresh();
 }
 
 /**
@@ -66,6 +78,7 @@ function merchantRequests(string $method): array
 it('sends every active variant of a published product as a grouped offer with its sale price', function () {
     configureGoogleMerchant();
     fakeGoogle();
+    markReadyForGoogle('semen-tiga-roda-50-kg');
 
     $this->artisan('merchant:sync', ['--product' => 'semen-tiga-roda-50-kg'])->assertSuccessful();
 
@@ -101,7 +114,7 @@ it('sends every active variant of a published product as a grouped offer with it
 it('removes offers from Google once the product price is hidden', function () {
     configureGoogleMerchant();
     fakeGoogle();
-    $product = Product::where('slug', 'semen-tiga-roda-50-kg')->first();
+    $product = markReadyForGoogle('semen-tiga-roda-50-kg');
     $product->updateQuietly(['google_merchant_offer_ids' => ['STR-40', 'STR-50']]);
 
     $product->update(['price_display' => 'hidden']);
@@ -117,6 +130,7 @@ it('removes offers from Google once the product price is hidden', function () {
 it('records the Merchant API error on the product when Google rejects it', function () {
     configureGoogleMerchant();
     fakeGoogle(400, ['error' => ['message' => 'Invalid data source']]);
+    markReadyForGoogle('semen-tiga-roda-50-kg');
 
     $this->artisan('merchant:sync', ['--product' => 'semen-tiga-roda-50-kg'])->assertFailed();
 
@@ -138,12 +152,76 @@ it('registers the Google Cloud project with the Merchant Center account', functi
         && $request['developerEmail'] === 'dev@supermaterial.id');
 });
 
-it('does not contact Google while the integration is not configured', function () {
+it('does not contact Google while the integration is not configured or switched off', function (string $key, mixed $value) {
+    configureGoogleMerchant();
     fakeGoogle();
-    config()->set('services.google_merchant.account_id', null);
+    markReadyForGoogle('semen-tiga-roda-50-kg');
+    config()->set("services.google_merchant.{$key}", $value);
 
     Product::where('slug', 'semen-tiga-roda-50-kg')->first()->update(['name' => 'Semen Tiga Roda 50 kg Baru']);
     app(ProductSync::class)->flush();
 
     Http::assertNothingSent();
+})->with([
+    'not configured' => ['account_id', null],
+    'switched off' => ['enabled', false],
+]);
+
+it('keeps products away from Google until they are marked ready and pass the trust checks', function (array $attributes) {
+    configureGoogleMerchant();
+    fakeGoogle();
+    $product = markReadyForGoogle('semen-tiga-roda-50-kg');
+    $product->updateQuietly(['google_merchant_offer_ids' => ['STR-40', 'STR-50']]);
+
+    $product->update($attributes);
+    app(ProductSync::class)->flush();
+
+    expect(merchantRequests('POST'))->toBeEmpty()
+        ->and(merchantRequests('DELETE'))->toHaveCount(2)
+        ->and($product->fresh()->google_merchant_offer_ids)->toBeNull();
+})->with([
+    'not marked for Google' => [['google_merchant_enabled' => false]],
+    'stock status empty' => [['availability' => null]],
+    'price needs review' => [['price_review_needed' => true]],
+    'hidden from search' => [['noindex' => true]],
+]);
+
+it('does not send a product without variants whose page shows a price range', function () {
+    configureGoogleMerchant();
+    fakeGoogle();
+    $product = Product::whereDoesntHave('variants')->where('price_display', 'show')->whereNotNull('price_min')->firstOrFail();
+    $product->updateQuietly(['google_merchant_enabled' => true, 'availability' => 'InStock', 'price_max' => $product->price_min + 5000]);
+
+    $this->artisan('merchant:sync', ['--product' => $product->slug])->assertSuccessful();
+
+    expect(merchantRequests('POST'))->toBeEmpty();
+});
+
+it('skips resending a product whose data has not changed since the last sync', function () {
+    configureGoogleMerchant();
+    fakeGoogle();
+    markReadyForGoogle('semen-tiga-roda-50-kg');
+
+    $this->artisan('merchant:sync', ['--product' => 'semen-tiga-roda-50-kg'])->assertSuccessful();
+    $this->artisan('merchant:sync', ['--product' => 'semen-tiga-roda-50-kg'])->assertSuccessful();
+
+    expect(merchantRequests('POST'))->toHaveCount(2);
+
+    $this->travel(8)->days();
+    $this->artisan('merchant:sync', ['--product' => 'semen-tiga-roda-50-kg'])->assertSuccessful();
+
+    expect(merchantRequests('POST'))->toHaveCount(4);
+});
+
+it('withdraws offers from Google when the daily job flags an expired price', function () {
+    configureGoogleMerchant();
+    fakeGoogle();
+    $product = markReadyForGoogle('semen-tiga-roda-50-kg');
+    $product->updateQuietly(['google_merchant_offer_ids' => ['STR-40', 'STR-50'], 'price_valid_until' => now()->subDay(), 'price_review_needed' => false]);
+
+    $this->artisan('seo:flag-expired-prices')->assertSuccessful();
+    app(ProductSync::class)->flush();
+
+    expect(merchantRequests('DELETE'))->toHaveCount(2)
+        ->and($product->fresh()->google_merchant_offer_ids)->toBeNull();
 });

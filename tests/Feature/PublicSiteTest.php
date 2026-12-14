@@ -11,6 +11,7 @@ use App\Models\SalesChannel;
 use App\Models\Setting;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 
 uses(RefreshDatabase::class);
 
@@ -187,4 +188,19 @@ it('picks readable text for primary buttons and brand badges from the brand colo
     expect(Setting::themeCss())->toContain('--color-on-brand:#ffffff');
 
     $this->get('/artikel')->assertOk()->assertSee('--color-on-brand:#ffffff', false);
+});
+
+it('declares the real size of the share image instead of a guessed one', function () {
+    $path = 'products/og-size-test-'.uniqid().'.jpg';
+    Storage::disk('public')->put($path, UploadedFile::fake()->image('og.jpg', 1080, 1080)->getContent());
+    $product = Product::first();
+    $product->updateQuietly(['og_image' => $path]);
+
+    try {
+        $this->get($product->url())->assertOk()
+            ->assertSee('<meta property="og:image:width" content="1080">', false)
+            ->assertSee('<meta property="og:image:height" content="1080">', false);
+    } finally {
+        Storage::disk('public')->delete($path);
+    }
 });

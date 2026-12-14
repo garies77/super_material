@@ -13,6 +13,9 @@ use Throwable;
  */
 class ProductSync
 {
+    /** Offer yang isinya tidak berubah tetap dikirim ulang setelah sekian hari supaya tidak kedaluwarsa di Google. */
+    private const REFRESH_AFTER_DAYS = 7;
+
     /** @var array<int, true> */
     private array $pendingProductIds = [];
 
@@ -28,7 +31,7 @@ class ProductSync
 
     public function queue(int $productId): void
     {
-        if (! MerchantApiClient::isConfigured()) {
+        if (! MerchantApiClient::isEnabled()) {
             return;
         }
 
@@ -41,7 +44,7 @@ class ProductSync
      */
     public function queueRemoval(array $offerIds): void
     {
-        if (! MerchantApiClient::isConfigured() || $offerIds === []) {
+        if (! MerchantApiClient::isEnabled() || $offerIds === []) {
             return;
         }
 
@@ -74,11 +77,18 @@ class ProductSync
 
     /**
      * Kirim offer yang layak dan hapus offer lama yang sudah tidak ada (varian dihapus, produk disembunyikan).
+     * Data yang sama persis dengan kiriman terakhir tidak dikirim ulang, kecuali sudah lewat masa segar
+     * agar offer tidak kedaluwarsa di Google (30 hari).
      */
     public function sync(Product $product): bool
     {
         $inputs = $this->mapper->map($product);
         $previousOfferIds = (array) ($product->google_merchant_offer_ids ?? []);
+        $payloadHash = $inputs === [] ? null : hash('sha256', json_encode($inputs));
+
+        if ($this->isUnchanged($product, $payloadHash)) {
+            return true;
+        }
 
         try {
             foreach ($inputs as $input) {
@@ -98,10 +108,22 @@ class ProductSync
         $product->updateQuietly([
             'google_merchant_offer_ids' => array_keys($inputs) ?: null,
             'google_merchant_synced_at' => now(),
+            'google_merchant_payload_hash' => $payloadHash,
             'google_merchant_error' => null,
         ]);
 
         return true;
+    }
+
+    private function isUnchanged(Product $product, ?string $payloadHash): bool
+    {
+        if ($payloadHash === null) {
+            return blank($product->google_merchant_offer_ids);
+        }
+
+        return $product->google_merchant_payload_hash === $payloadHash
+            && blank($product->google_merchant_error)
+            && $product->google_merchant_synced_at?->gt(now()->subDays(self::REFRESH_AFTER_DAYS));
     }
 
     private function registerFlush(): void

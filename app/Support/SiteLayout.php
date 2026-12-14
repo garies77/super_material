@@ -44,6 +44,12 @@ class SiteLayout
         $config['socials'] = self::socials();
         $config['has_contact_column'] = collect($config['columns'])->contains(fn ($c) => ($c['type'] ?? null) === 'contact');
         $config['copyright'] = strtr((string) $config['copyright'], ['{year}' => date('Y'), '{site}' => Setting::brandName()]);
+        // Kontak yang dikosongkan di Footer Builder diisi dari Pengaturan situs agar identitas toko selalu terlihat
+        $config['address'] = $config['address'] ?: Setting::get('contact_address');
+        $config['phone'] = $config['phone'] ?: self::contactPhone();
+        $config['email'] = $config['email'] ?: Setting::get('contact_email');
+        $config['owner'] = self::owner();
+        $config['business_hours'] = Setting::get('business_hours');
 
         return $config;
     }
@@ -67,6 +73,54 @@ class SiteLayout
         return collect(self::socials())->firstWhere('platform', $platform)['url'] ?? null;
     }
 
+    /**
+     * Telepon toko sebagai teks: isian "Telepon toko", atau nomor WhatsApp default dalam format 08xx.
+     */
+    public static function contactPhone(): ?string
+    {
+        $phone = Setting::get('contact_phone');
+        if (filled($phone)) {
+            return $phone;
+        }
+
+        $whatsapp = preg_replace('/\D+/', '', (string) Setting::get('whatsapp_number'));
+
+        return $whatsapp === '' ? null : (str_starts_with($whatsapp, '62') ? '0'.substr($whatsapp, 2) : $whatsapp);
+    }
+
+    /**
+     * Usaha pemilik situs dari Pengaturan situs, untuk kalimat "{brand} adalah bagian dari {nama}".
+     * Null bila nama usaha kosong atau sama dengan nama brand (tidak ada induk yang perlu disebut).
+     *
+     * @return array{name: string, url: ?string, nib: ?string}|null
+     */
+    public static function owner(): ?array
+    {
+        $name = trim((string) Setting::get('org_name'));
+        if ($name === '' || strcasecmp($name, Setting::brandName()) === 0) {
+            return null;
+        }
+
+        $url = trim((string) Setting::get('org_url'));
+        $nib = trim((string) Setting::get('business_registration_number'));
+
+        return [
+            'name' => $name,
+            'url' => filter_var($url, FILTER_VALIDATE_URL) && preg_match('#^https?://#i', $url) ? $url : null,
+            'nib' => $nib !== '' ? $nib : null,
+        ];
+    }
+
+    /**
+     * Label "bagian dari …" di bawah logo navbar; bisa dimatikan di Pengaturan situs.
+     *
+     * @return array{name: string, url: ?string, nib: ?string}|null
+     */
+    public static function headerOwner(): ?array
+    {
+        return Setting::getBool('org_show_in_header', true) ? self::owner() : null;
+    }
+
     /** Bawaan sama dengan footer sebelumnya: logo + tagline + alamat, kolom Kategori dan Informasi. */
     public static function footerDefaults(): array
     {
@@ -81,7 +135,7 @@ class SiteLayout
             'phone' => null,
             'email' => null,
             'socials' => [],
-            'copyright' => '© {year} {site}. Harga bersifat acuan; harga final mengikuti marketplace/penjual.',
+            'copyright' => '© {year} {site}. Semua hak dilindungi.',
             'bottom_links' => [],
             'bottom_align' => 'center',
         ];

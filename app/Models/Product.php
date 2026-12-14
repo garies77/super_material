@@ -57,6 +57,7 @@ class Product extends Model
             'price_valid_until' => 'datetime',
             'price_review_needed' => 'boolean',
             'google_merchant_offer_ids' => 'array',
+            'google_merchant_enabled' => 'boolean',
             'google_merchant_synced_at' => 'datetime',
         ];
     }
