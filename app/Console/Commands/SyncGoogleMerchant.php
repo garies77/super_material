@@ -21,13 +21,20 @@ class SyncGoogleMerchant extends Command
     public function handle(ProductSync $sync): int
     {
         if (! MerchantApiClient::isConfigured()) {
-            $this->warn('Google Merchant belum dikonfigurasi (GOOGLE_MERCHANT_ACCOUNT_ID, GOOGLE_MERCHANT_DATA_SOURCE_ID, file kredensial).');
+            $this->warn('Google Merchant belum dikonfigurasi. Isi Merchant ID, Data source ID, dan kunci service account di admin › Pengaturan › Integrasi & kunci API (atau .env).');
+
+            return self::SUCCESS;
+        }
+
+        if (! MerchantApiClient::isEnabled()) {
+            $this->warn('Sinkron Google Merchant sedang dimatikan (saklar di Integrasi & kunci API atau GOOGLE_MERCHANT_SYNC_ENABLED).');
 
             return self::SUCCESS;
         }
 
         $query = Product::with(['variants', 'brand', 'category', 'media'])
-            ->where(fn ($q) => $q->where('is_published', true)->orWhereNotNull('google_merchant_offer_ids'))
+            ->where(fn ($q) => $q->where(fn ($ready) => $ready->where('is_published', true)->where('google_merchant_enabled', true))
+                ->orWhereNotNull('google_merchant_offer_ids'))
             ->when($this->option('product'), fn ($q, $slug) => $q->where('slug', $slug));
 
         $synced = 0;

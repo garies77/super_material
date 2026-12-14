@@ -26,6 +26,8 @@ use App\Rules\MinImagePixels;
 use App\Support\Catalog\MarketplaceExport;
 use App\Support\Catalog\ProductDuplicator;
 use App\Support\Catalog\ProductRules;
+use App\Support\GoogleMerchant\MerchantApiClient;
+use App\Support\GoogleMerchant\ProductInputMapper;
 use App\Support\SeoScore;
 use App\Support\YouTube;
 use BackedEnum;
@@ -46,6 +48,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
@@ -311,9 +314,20 @@ class ProductResource extends Resource
                     DatePicker::make('price_valid_until')->label('Harga berlaku sampai')->live()->afterStateUpdated($refreshSeo)
                         ->helperText('Opsional. Kosongkan bila harga tidak punya batas waktu; bila diisi, setelah tanggal ini harga ditandai perlu ditinjau.'),
                     TextInput::make('shipping_note')->label('Catatan pengiriman')->placeholder('Pengiriman dari Medan · Ongkir terjangkau'),
-                    TextInput::make('guarantee_note')->label('Catatan jaminan')->placeholder('100% Original · Garansi Pabrik'),
+                    TextInput::make('guarantee_note')->label('Catatan jaminan')->placeholder('Produk baru, sesuai foto dan deskripsi'),
                     Toggle::make('show_quantity')->label('Tampilkan pilihan jumlah')->default(true),
                 ]),
+
+                Section::make('Google Merchant')->icon(Heroicon::OutlinedShoppingBag)
+                    ->description('Produk hanya dikirim ke Google Shopping setelah ditandai siap. Tandai setelah judul, foto, harga, dan stok sudah rapi.')
+                    ->schema([
+                        Toggle::make('google_merchant_enabled')->label('Kirim ke Google')
+                            ->disabled(! ReviewWorkflow::canPublish())->dehydrated(ReviewWorkflow::canPublish()),
+                        Callout::make(fn (?Product $record) => self::merchantStatus($record)['heading'])
+                            ->description(fn (?Product $record) => self::merchantStatus($record)['description'])
+                            ->status(fn (?Product $record) => self::merchantStatus($record)['status'])
+                            ->visible(fn (?Product $record) => $record !== null),
+                    ]),
 
                 Section::make('Lanjutan: data untuk Google')->description('Opsional. Jarang perlu diubah.')->columns(2)->collapsed()->schema([
                     TextInput::make('mpn')->label('Kode pabrik (MPN)')->placeholder('cth: MPN-9988')->maxLength(100)->helperText('Opsional: nomor part dari produsen.'),
@@ -383,6 +397,9 @@ class ProductResource extends Resource
                     ->trueIcon('heroicon-o-exclamation-triangle')->trueColor('danger')
                     ->falseIcon('heroicon-o-check-circle')->falseColor('gray')->toggleable(isToggledHiddenByDefault: true),
                 IconColumn::make('is_published')->label('Terbit')->boolean(),
+                IconColumn::make('google_merchant_enabled')->label('Google')->boolean()
+                    ->tooltip(fn (Product $r) => $r->google_merchant_error ?: ($r->google_merchant_synced_at ? 'Terakhir dikirim '.$r->google_merchant_synced_at->diffForHumans() : null))
+                    ->toggleable(isToggledHiddenByDefault: true),
                 ReviewWorkflow::statusColumn(),
                 TextColumn::make('updated_at')->label('Diperbarui')->since()->sortable(),
             ])
@@ -392,6 +409,9 @@ class ProductResource extends Resource
                 ReviewWorkflow::statusFilter(),
                 TernaryFilter::make('is_published')->label('Terbit'),
                 TernaryFilter::make('price_review_needed')->label('Perlu tinjau harga'),
+                TernaryFilter::make('google_merchant_enabled')->label('Kirim ke Google'),
+                Filter::make('google_merchant_error')->label('Ditolak Google')
+                    ->query(fn (Builder $query) => $query->whereNotNull('google_merchant_error')),
                 ArchiveActions::filter(),
                 Filter::make('price_expiring')->label('Masa harga habis ≤ 7 hari')
                     ->query(fn (Builder $query) => $query->whereBetween('price_valid_until', [now(), now()->addDays(7)])),
@@ -435,6 +455,16 @@ class ProductResource extends Resource
                     ->action(fn (Collection $records) => $records->each->update(['is_published' => true]))->deselectRecordsAfterCompletion(),
                 BulkAction::make('unpublish')->label('Sembunyikan')->visible(ReviewWorkflow::canPublish())
                     ->action(fn (Collection $records) => $records->each->update(['is_published' => false]))->deselectRecordsAfterCompletion(),
+                BulkAction::make('enableGoogleMerchant')->label('Kirim ke Google')->icon(Heroicon::OutlinedShoppingBag)
+                    ->visible(ReviewWorkflow::canPublish())
+                    ->requiresConfirmation()
+                    ->modalDescription('Produk terpilih dikirim ke Google Merchant bila lolos pemeriksaan (terbit, harga, stok, merek, foto, tombol beli). Hindari menambah banyak produk sekaligus saat akun sedang ditinjau Google.')
+                    ->action(fn (Collection $records) => $records->each->update(['google_merchant_enabled' => true]))->deselectRecordsAfterCompletion(),
+                BulkAction::make('disableGoogleMerchant')->label('Jangan kirim ke Google')->icon(Heroicon::OutlinedNoSymbol)
+                    ->visible(ReviewWorkflow::canPublish())
+                    ->requiresConfirmation()
+                    ->modalDescription('Produk terpilih ditarik dari Google Merchant.')
+                    ->action(fn (Collection $records) => $records->each->update(['google_merchant_enabled' => false]))->deselectRecordsAfterCompletion(),
                 BulkAction::make('extendPriceValidity')->label('Perpanjang masa harga')->icon(Heroicon::OutlinedClock)
                     ->visible(ReviewWorkflow::canPublish())
                     ->modalHeading('Perpanjang masa berlaku harga')
@@ -482,5 +512,36 @@ class ProductResource extends Resource
             'create' => CreateProduct::route('/create'),
             'edit' => EditProduct::route('/{record}/edit'),
         ];
+    }
+
+    /**
+     * Ringkasan status Google Merchant untuk form produk.
+     *
+     * @return array{heading: string, description: string, status: string}
+     */
+    private static function merchantStatus(?Product $record): array
+    {
+        if (! $record) {
+            return ['heading' => '', 'description' => '', 'status' => 'info'];
+        }
+
+        if (filled($record->google_merchant_error)) {
+            return ['heading' => 'Ditolak Google', 'description' => (string) $record->google_merchant_error, 'status' => 'danger'];
+        }
+
+        $reasons = app(ProductInputMapper::class)->ineligibilityReasons($record);
+        if ($reasons !== []) {
+            return ['heading' => 'Belum dikirim ke Google', 'description' => implode(' · ', $reasons), 'status' => 'warning'];
+        }
+
+        if (! MerchantApiClient::isEnabled()) {
+            return ['heading' => 'Siap dikirim', 'description' => 'Produk lolos pemeriksaan, tetapi sinkron Google Merchant sedang dimatikan di server.', 'status' => 'info'];
+        }
+
+        if ($record->google_merchant_synced_at && filled($record->google_merchant_offer_ids)) {
+            return ['heading' => 'Terkirim ke Google', 'description' => 'Terakhir dikirim '.$record->google_merchant_synced_at->diffForHumans().'.', 'status' => 'success'];
+        }
+
+        return ['heading' => 'Menunggu dikirim', 'description' => 'Produk akan dikirim ke Google setelah disimpan.', 'status' => 'info'];
     }
 }

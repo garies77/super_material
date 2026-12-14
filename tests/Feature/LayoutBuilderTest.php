@@ -129,3 +129,75 @@ it('shows a single Halaman menu with an add button on the list', function () {
     $this->get('/admin')->assertOk()->assertSee('Halaman')->assertDontSee('Buat Halaman')->assertDontSee('Daftar Halaman');
     $this->get('/admin/pages')->assertOk()->assertSee('Tambah Halaman');
 });
+
+it('shows who owns the store and how to reach it in the footer and organization schema', function () {
+    Setting::put('site_brand_name', 'Supermaterial');
+    Setting::put('org_name', 'Jaya Intero');
+    Setting::put('business_registration_number', '1234567890123');
+    Setting::put('business_hours', 'Senin–Sabtu 08.00–17.00 WIB');
+    Setting::put('contact_phone', null);
+    Setting::put('whatsapp_number', '6282374766465');
+    Setting::put('contact_email', 'halo@supermaterial.id');
+    Setting::put('contact_address', 'Jl. Ngumban Surbakti, Medan');
+    Setting::put(SiteLayout::FOOTER_KEY, json_encode(['phone' => null, 'email' => null] + SiteLayout::footerDefaults()));
+
+    $response = $this->get('/')->assertOk()
+        ->assertSeeText('Supermaterial adalah bagian dari Jaya Intero · NIB 1234567890123')
+        ->assertSee('Jam buka: Senin–Sabtu 08.00–17.00 WIB')
+        ->assertSee('href="tel:082374766465"', false)
+        ->assertSee('halo@supermaterial.id')
+        ->assertDontSee('harga final mengikuti marketplace');
+
+    preg_match_all('#<script type="application/ld\+json">(.*?)</script>#s', $response->getContent(), $matches);
+    $organization = collect($matches[1])->map(fn (string $json) => json_decode($json, true))
+        ->flatMap(fn (?array $ld) => $ld['@graph'] ?? [])
+        ->firstWhere('@type', 'Organization');
+
+    expect($organization)->toMatchArray([
+        'name' => 'Supermaterial',
+        'legalName' => 'Jaya Intero',
+        'telephone' => '082374766465',
+        'email' => 'halo@supermaterial.id',
+    ])->and($organization['address']['streetAddress'])->toBe('Jl. Ngumban Surbakti, Medan');
+});
+
+it('shows the parent company under the navbar logo, links it in the footer, and declares it as parent organization', function () {
+    Setting::put('site_brand_name', 'Supermaterial');
+    Setting::put('org_name', 'Jaya Intero');
+    Setting::put('org_url', 'https://jayaintero.example');
+
+    $response = $this->get('/')->assertOk()
+        ->assertSeeInOrder(['<header', 'data-site-owner', 'bagian dari', 'Jaya Intero', '</header>'], false)
+        ->assertSee('href="https://jayaintero.example"', false);
+
+    preg_match_all('#<script type="application/ld\+json">(.*?)</script>#s', $response->getContent(), $matches);
+    $organization = collect($matches[1])->map(fn (string $json) => json_decode($json, true))
+        ->flatMap(fn (?array $ld) => $ld['@graph'] ?? [])
+        ->firstWhere('@type', 'Organization');
+
+    expect($organization['parentOrganization'])->toBe([
+        '@type' => 'Organization',
+        'name' => 'Jaya Intero',
+        'url' => 'https://jayaintero.example',
+    ]);
+});
+
+it('hides the navbar label when the admin turns it off but keeps the footer line', function () {
+    Setting::put('site_brand_name', 'Supermaterial');
+    Setting::put('org_name', 'Jaya Intero');
+    Setting::put('org_show_in_header', false);
+
+    $html = $this->get('/')->assertOk()->assertSeeText('Supermaterial adalah bagian dari Jaya Intero')->getContent();
+
+    expect(substr_count($html, 'data-site-owner'))->toBe(1);
+});
+
+it('shows no parent company anywhere when the owner name is empty', function () {
+    Setting::put('org_name', null);
+    Setting::put('org_url', 'https://jayaintero.example');
+
+    $this->get('/')->assertOk()
+        ->assertDontSee('data-site-owner', false)
+        ->assertDontSee('parentOrganization', false)
+        ->assertDontSeeText('adalah bagian dari');
+});

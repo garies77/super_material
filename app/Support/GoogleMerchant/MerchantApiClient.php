@@ -18,13 +18,45 @@ class MerchantApiClient
 
     private const TOKEN_CACHE_KEY = 'google-merchant:access-token';
 
+    /**
+     * Sinkron boleh berjalan: kredensial lengkap dan saklar utama dinyalakan.
+     */
+    public static function isEnabled(): bool
+    {
+        return MerchantConfig::enabled() && self::isConfigured();
+    }
+
+    /**
+     * Merchant ID, Data source ID, dan kunci service account yang bisa dibuka sudah tersedia
+     * (dari menu Integrasi & kunci API atau .env).
+     */
     public static function isConfigured(): bool
     {
-        $config = config('services.google_merchant');
+        return filled(MerchantConfig::accountId())
+            && filled(MerchantConfig::dataSourceId())
+            && MerchantConfig::credentials() !== null;
+    }
 
-        return filled($config['account_id'] ?? null)
-            && filled($config['data_source_id'] ?? null)
-            && is_file((string) ($config['credentials'] ?? ''));
+    /**
+     * Buang token akses tersimpan, misalnya setelah kunci service account diganti atau dihapus.
+     */
+    public static function forgetAccessToken(): void
+    {
+        Cache::forget(self::TOKEN_CACHE_KEY);
+    }
+
+    /**
+     * Cek kunci dan izin tanpa mengubah apa pun di Google: baca sumber data yang dipakai sinkron.
+     *
+     * @return string nama sumber data di Merchant Center
+     */
+    public function testConnection(): string
+    {
+        return (string) Http::withToken($this->accessToken())
+            ->acceptJson()
+            ->get('https://merchantapi.googleapis.com/datasources/v1/accounts/'.MerchantConfig::accountId().'/dataSources/'.MerchantConfig::dataSourceId())
+            ->throw()
+            ->json('displayName', MerchantConfig::dataSourceId());
     }
 
     /**
@@ -45,8 +77,7 @@ class MerchantApiClient
      */
     public function delete(string $offerId): void
     {
-        $config = config('services.google_merchant');
-        $name = $this->base64UrlEncode($config['content_language'].'~'.$config['feed_label'].'~'.$offerId);
+        $name = $this->base64UrlEncode(MerchantConfig::contentLanguage().'~'.MerchantConfig::feedLabel().'~'.$offerId);
 
         $response = Http::withToken($this->accessToken())
             ->acceptJson()
@@ -67,7 +98,7 @@ class MerchantApiClient
     {
         return Http::withToken($this->accessToken())
             ->acceptJson()
-            ->post('https://merchantapi.googleapis.com/accounts/v1/accounts/'.config('services.google_merchant.account_id').'/developerRegistration:registerGcp', [
+            ->post('https://merchantapi.googleapis.com/accounts/v1/accounts/'.MerchantConfig::accountId().'/developerRegistration:registerGcp', [
                 'developerEmail' => $developerEmail,
             ])
             ->throw()
@@ -76,14 +107,12 @@ class MerchantApiClient
 
     private function accountUrl(string $path): string
     {
-        return self::BASE_URL.'/accounts/'.config('services.google_merchant.account_id').'/'.$path;
+        return self::BASE_URL.'/accounts/'.MerchantConfig::accountId().'/'.$path;
     }
 
     private function dataSourceQuery(): string
     {
-        $config = config('services.google_merchant');
-
-        return http_build_query(['dataSource' => 'accounts/'.$config['account_id'].'/dataSources/'.$config['data_source_id']]);
+        return http_build_query(['dataSource' => 'accounts/'.MerchantConfig::accountId().'/dataSources/'.MerchantConfig::dataSourceId()]);
     }
 
     private function accessToken(): string
@@ -106,17 +135,8 @@ class MerchantApiClient
      */
     private function credentials(): array
     {
-        $json = json_decode((string) file_get_contents(config('services.google_merchant.credentials')), true);
-
-        if (! is_array($json) || empty($json['client_email']) || empty($json['private_key'])) {
-            throw new RuntimeException('File kredensial Google Merchant bukan kunci service account yang valid.');
-        }
-
-        return [
-            'client_email' => $json['client_email'],
-            'private_key' => $json['private_key'],
-            'token_uri' => $json['token_uri'] ?? 'https://oauth2.googleapis.com/token',
-        ];
+        return MerchantConfig::credentials()
+            ?? throw new RuntimeException('Kunci service account Google Merchant belum ada atau tidak bisa dibuka. Unggah ulang di menu Integrasi & kunci API.');
     }
 
     /**

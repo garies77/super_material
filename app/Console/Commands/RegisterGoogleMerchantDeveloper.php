@@ -19,7 +19,7 @@ class RegisterGoogleMerchantDeveloper extends Command
     public function handle(MerchantApiClient $client): int
     {
         if (! MerchantApiClient::isConfigured()) {
-            $this->error('Google Merchant belum dikonfigurasi (GOOGLE_MERCHANT_ACCOUNT_ID, GOOGLE_MERCHANT_DATA_SOURCE_ID, file kredensial).');
+            $this->error('Google Merchant belum dikonfigurasi. Isi Merchant ID, Data source ID, dan kunci service account di admin › Pengaturan › Integrasi & kunci API (atau .env).');
 
             return self::FAILURE;
         }

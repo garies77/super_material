@@ -3,7 +3,7 @@
     $columns = $footer['columns'];
     // Tanpa kolom "Informasi kontak", kontak dan media sosial tampil di kolom identitas agar tidak hilang
     $contactInBrand = ! $footer['has_contact_column'] && (filled($footer['phone']) || filled($footer['email']) || $footer['socials']);
-    $hasBrand = $footer['show_logo'] || filled($footer['description']) || $contactInBrand;
+    $hasBrand = $footer['show_logo'] || filled($footer['description']) || $contactInBrand || $footer['owner'];
     $grid = ['1' => 'md:grid-cols-1', '2' => 'md:grid-cols-2', '3' => 'md:grid-cols-3', '4' => 'md:grid-cols-4', '5' => 'md:grid-cols-3 lg:grid-cols-5', '6' => 'md:grid-cols-3 lg:grid-cols-6'];
     $span = count($columns) + ($hasBrand ? 2 : 0);
     $target = fn (array $item) => ! empty($item['new_tab']) ? 'target="_blank" rel="noopener"' : '';
@@ -21,7 +21,15 @@
                     </div>
                 @endif
                 <p class="mt-3 max-w-md text-sm leading-7 text-ink-400">{{ $footer['description'] ?: \App\Models\Setting::get('site_tagline', 'Katalog bahan bangunan lengkap. Bandingkan, pilih, lalu beli lewat marketplace favorit Anda atau konsultasi langsung via WhatsApp.') }}</p>
+                @if($owner = $footer['owner'])
+                    <p data-site-owner class="mt-4 text-sm font-medium text-ink-200">
+                        {{ \App\Models\Setting::brandName() }} adalah bagian dari
+                        @if($owner['url'])<a href="{{ $owner['url'] }}" target="_blank" rel="noopener" class="font-semibold text-white underline decoration-white/30 underline-offset-4 transition hover:text-brand-300 hover:decoration-brand-300">{{ $owner['name'] }}</a>@else<span class="font-semibold text-white">{{ $owner['name'] }}</span>@endif
+                        @if($owner['nib'])<span class="text-ink-400"> · NIB {{ $owner['nib'] }}</span>@endif
+                    </p>
+                @endif
                 @if(filled($footer['address']))<p class="mt-4 text-sm text-ink-400">{{ $footer['address'] }}</p>@endif
+                @if(filled($footer['business_hours']))<p class="mt-1 text-sm text-ink-400">Jam buka: {{ $footer['business_hours'] }}</p>@endif
                 @if($contactInBrand)
                     <div class="mt-4">@include('partials.site-footer-contact', ['footer' => $footer, 'withAddress' => false])</div>
                 @endif

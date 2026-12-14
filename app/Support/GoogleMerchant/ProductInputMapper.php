@@ -20,14 +20,38 @@ class ProductInputMapper
     ];
 
     /**
-     * Offer yang layak tampil di Google, dikunci offer ID. Kosong bila produk tidak boleh tayang
-     * (draf, harga disembunyikan, tanpa harga, atau tanpa gambar).
+     * Alasan produk belum boleh dikirim ke Google. Kosong berarti produk lolos saringan
+     * (harga, gambar, dan varian masih diperiksa lagi saat pemetaan offer).
+     *
+     * @return array<int, string>
+     */
+    public function ineligibilityReasons(Product $product): array
+    {
+        $hasActiveVariants = $product->variants->contains(fn (ProductVariant $variant) => $variant->is_active ?? true);
+
+        return array_values(array_filter([
+            ! $product->google_merchant_enabled ? 'Belum ditandai "Kirim ke Google"' : null,
+            ! $product->isLive() ? 'Produk belum terbit' : null,
+            $product->isPriceHidden() ? 'Harga disembunyikan' : null,
+            $product->noindex ? 'Produk disembunyikan dari mesin pencari (noindex)' : null,
+            $product->price_review_needed ? 'Masa berlaku harga sudah lewat, perlu ditinjau' : null,
+            ! isset(self::AVAILABILITY[(string) $product->availability]) ? 'Status stok belum diisi' : null,
+            ! $product->brand ? 'Merek belum diisi' : null,
+            ! $hasActiveVariants && $product->price_max && $product->price_max > $product->price_min
+                ? 'Harga berupa rentang; samakan harga terendah dan tertinggi atau pecah menjadi varian' : null,
+            $product->buyChannels()->isEmpty() ? 'Tidak ada tombol beli yang aktif' : null,
+        ]));
+    }
+
+    /**
+     * Offer yang layak tampil di Google, dikunci offer ID. Kosong bila produk tidak lolos
+     * ineligibilityReasons() atau tidak punya harga dan gambar.
      *
      * @return array<string, array<string, mixed>>
      */
     public function map(Product $product): array
     {
-        if (! $product->isLive() || $product->isPriceHidden()) {
+        if ($this->ineligibilityReasons($product) !== []) {
             return [];
         }
 
@@ -100,7 +124,7 @@ class ProductInputMapper
             'description' => Str::limit(preg_replace('/\s+/u', ' ', $description), 4990) ?: $product->name,
             'imageLink' => $image,
             'additionalImageLinks' => array_slice(array_values(array_diff($images, [$image])), 0, 10) ?: null,
-            'availability' => self::AVAILABILITY[$product->availability] ?? 'IN_STOCK',
+            'availability' => self::AVAILABILITY[$product->availability],
             'condition' => 'NEW',
             'brand' => $product->brand?->name,
             'productTypes' => $product->category ? [$product->category->name] : null,
@@ -115,8 +139,8 @@ class ProductInputMapper
     {
         return [
             'offerId' => $offerId,
-            'contentLanguage' => config('services.google_merchant.content_language'),
-            'feedLabel' => config('services.google_merchant.feed_label'),
+            'contentLanguage' => MerchantConfig::contentLanguage(),
+            'feedLabel' => MerchantConfig::feedLabel(),
             'productAttributes' => array_filter($attributes, fn ($value) => $value !== null),
         ];
     }

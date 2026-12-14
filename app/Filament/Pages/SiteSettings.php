@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\Setting;
 use App\Rules\OpenGraphImage;
 use App\Support\AiGuides;
+use App\Support\GoogleMerchant\MerchantConfig;
 use App\Support\SudoMode;
 use BackedEnum;
 use Filament\Actions\Action;
@@ -14,6 +15,7 @@ use Filament\Forms\Components\ColorPicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Section;
@@ -21,6 +23,7 @@ use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Arr;
 
 class SiteSettings extends Page implements HasSchemas
 {
@@ -45,9 +48,11 @@ class SiteSettings extends Page implements HasSchemas
 
     public function mount(): void
     {
-        $settings = Setting::all_();
+        // Kunci rahasia integrasi tidak ikut dikirim ke browser lewat state form ini
+        $settings = Arr::except(Setting::all_(), [MerchantConfig::CREDENTIALS_KEY]);
         $settings['site_brand_name'] ??= Setting::get('site_brand_name', 'Supermaterial');
         $settings['site_brand_accent'] ??= Setting::get('site_brand_accent', 'material');
+        $settings['org_show_in_header'] = Setting::getBool('org_show_in_header', true);
         foreach (Setting::THEME_DEFAULTS as $key => $default) {
             $settings[$key] = Setting::themeColor($key);
         }
@@ -70,6 +75,29 @@ class SiteSettings extends Page implements HasSchemas
                 TextInput::make('contact_email')->label('Email kontak')->email(),
                 TextInput::make('contact_address')->label('Alamat')->columnSpanFull(),
             ]),
+            Section::make('Identitas usaha')
+                ->description('Tampil di footer, halaman kontak, dan data untuk Google. Tulis persis sama dengan Google Business Profile dan dokumen usaha (NIB) supaya Google bisa memastikan toko ini asli.')
+                ->columns(2)
+                ->schema([
+                    TextInput::make('org_name')
+                        ->label('Nama usaha pemilik')
+                        ->placeholder('Contoh: Jaya Intero')
+                        ->helperText('Nama usaha/badan hukum yang memiliki situs ini. Di footer tampil "{nama brand} adalah bagian dari {nama usaha}". Kosongkan bila tidak perlu.'),
+                    TextInput::make('org_url')
+                        ->label('Situs usaha pemilik')
+                        ->url()
+                        ->placeholder('https://jayaintero.com')
+                        ->helperText('Opsional. Nama usaha di footer dan navbar jadi tautan ke alamat ini.'),
+                    Toggle::make('org_show_in_header')
+                        ->label('Tampilkan "bagian dari …" di bawah logo')
+                        ->helperText('Label kecil di bawah nama brand pada navbar. Hanya tampil bila nama usaha pemilik diisi.')
+                        ->default(true)
+                        ->columnSpanFull(),
+                    TextInput::make('business_registration_number')->label('NIB')->placeholder('13 digit')->maxLength(30),
+                    TextInput::make('contact_phone')->label('Telepon toko')->placeholder('Contoh: 0823-7476-6465')
+                        ->helperText('Ditampilkan sebagai teks di footer. Kosongkan untuk memakai nomor WhatsApp.'),
+                    TextInput::make('business_hours')->label('Jam buka')->placeholder('Contoh: Senin–Sabtu 08.00–17.00 WIB'),
+                ]),
             Section::make('Logo & Identitas Brand')
                 ->description('Atur nama brand yang tampil di header/footer dan unggah logo situs. Anda bebas mengubah nama brand kapan saja.')
                 ->columns(2)
@@ -92,10 +120,6 @@ class SiteSettings extends Page implements HasSchemas
                         ->imagePreviewHeight('80')
                         ->helperText('PNG, JPG, SVG, atau WebP. Logo dimuat di setiap halaman, jadi usahakan di bawah 50 KB: PNG/WebP tinggi ±96 px, atau SVG vektor murni. SVG hasil ekspor Figma yang berisi gambar bitmap biasanya ratusan KB. Favicon (ikon di tab browser) otomatis mengikuti logo ini.')
                         ->columnSpanFull(),
-                    TextInput::make('org_name')
-                        ->label('Nama Legal Organisasi (Schema SEO)')
-                        ->placeholder(config('app.name'))
-                        ->helperText('Digunakan untuk metadata schema SEO Google (Organization).'),
                     TextInput::make('org_logo_url')
                         ->label('Atau URL Logo Eksternal')
                         ->url()
@@ -132,10 +156,12 @@ class SiteSettings extends Page implements HasSchemas
                         ->helperText('Highlight, hover tombol, gradasi, dan teks aksen di area gelap.')
                         ->required(),
                 ]),
-            Section::make('Pelacakan')->columns(2)->schema([
-                TextInput::make('ga4_id')->label('Google Analytics 4 ID')->placeholder('G-XXXXXXXXXX'),
-                TextInput::make('meta_pixel_id')->label('Meta Pixel ID (opsional)'),
-            ]),
+            Section::make('Pelacakan & Google Merchant')
+                ->description('Google Analytics 4, Meta Pixel, dan kunci Google Merchant kini diatur di menu Integrasi & kunci API.')
+                ->afterHeader([
+                    Action::make('openIntegrations')->label('Buka Integrasi')->icon(Heroicon::OutlinedPuzzlePiece)
+                        ->url(fn () => Integrations::getUrl()),
+                ]),
             // Situs white label: alamat sitemap selalu mengikuti domain situs ini, jadi mudah ditemukan untuk Google Search Console
             Section::make('Sitemap & Google')
                 ->description(fn () => 'Alamat sitemap: '.url('/sitemap.xml').'. Daftarkan alamat ini di Google Search Console (menu Sitemap) agar halaman, produk, dan artikel cepat terindeks.')

@@ -44,9 +44,16 @@
             array_filter([
                 '@type' => 'Organization',
                 '@id' => url('/').'#organization',
-                'name' => Setting::get('org_name', Setting::brandName()),
+                'name' => Setting::brandName(),
+                'legalName' => Setting::get('org_name') ?: null,
                 'url' => url('/'),
                 'logo' => Setting::logoUrl(),
+                'email' => Setting::get('contact_email') ?: null,
+                'telephone' => \App\Support\SiteLayout::contactPhone(),
+                'address' => filled(Setting::get('contact_address')) ? ['@type' => 'PostalAddress', 'streetAddress' => Setting::get('contact_address'), 'addressCountry' => 'ID'] : null,
+                'parentOrganization' => ($siteOwner = \App\Support\SiteLayout::owner())
+                    ? array_filter(['@type' => 'Organization', 'name' => $siteOwner['name'], 'url' => $siteOwner['url']])
+                    : null,
             ]),
             [
                 '@type' => 'WebSite',
@@ -68,12 +75,15 @@
     $metaImageType = null;
 
     if (! empty($metaImage)) {
-        $metaImageWidth = $imageWidth ?: match ($type) {
+        // Ukuran asli berkas lebih dulu; angka dari halaman/jenis halaman hanya cadangan untuk gambar eksternal
+        [$metaImageWidth, $metaImageHeight] = \App\Support\ImageDerivatives::dimensions($metaImage) ?? [null, null];
+
+        $metaImageWidth = $metaImageWidth ?: $imageWidth ?: match ($type) {
             'article' => 1200,
             'product' => 800,
             default => 1200,
         };
-        $metaImageHeight = $imageHeight ?: match ($type) {
+        $metaImageHeight = $metaImageHeight ?: $imageHeight ?: match ($type) {
             'article' => 675,
             'product' => 800,
             default => 630,
@@ -176,7 +186,15 @@
                         <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 9l9-6 9 6v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21V12h6v9"/></svg>
                     </span>
                 @endif
-                <span class="font-display text-lg font-bold tracking-tight text-ink-900 sm:text-xl">{!! Setting::brandHtml('text-brand-600') !!}</span>
+                @if($headerOwner = \App\Support\SiteLayout::headerOwner())
+                    {{-- Label induk usaha (Pengaturan situs › Identitas usaha); teks biasa karena sudah di dalam tautan beranda --}}
+                    <span class="flex min-w-0 flex-col">
+                        <span class="font-display text-lg font-bold leading-tight tracking-tight text-ink-900 sm:text-xl">{!! Setting::brandHtml('text-brand-600') !!}</span>
+                        <span data-site-owner class="max-w-[9.5rem] truncate text-[11px] font-medium leading-tight text-ink-500 sm:max-w-none sm:text-xs">bagian dari <span class="font-semibold text-ink-700">{{ $headerOwner['name'] }}</span></span>
+                    </span>
+                @else
+                    <span class="font-display text-lg font-bold tracking-tight text-ink-900 sm:text-xl">{!! Setting::brandHtml('text-brand-600') !!}</span>
+                @endif
             </a>
 
             {{-- Navigasi utama dari Navbar Builder (Pengaturan Tampilan) --}}
