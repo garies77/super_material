@@ -58,7 +58,7 @@ function fillMerchant(): Testable
 }
 
 it('stores the uploaded service account key encrypted and uses it for Google calls', function () {
-    fillMerchant()->set('data.confirm_password', 'password')->call('save')->assertHasNoErrors();
+    fillMerchant()->call('save')->assertHasNoErrors();
 
     $stored = (string) Setting::get(MerchantConfig::CREDENTIALS_KEY);
     expect($stored)->not->toContain('PRIVATE KEY')->not->toContain('sync@contoh')
@@ -77,17 +77,35 @@ it('stores the uploaded service account key encrypted and uses it for Google cal
     Http::assertSent(fn (Request $request) => str_contains($request->url(), '/accounts/5902937861/dataSources/10793704472'));
 });
 
-it('refuses Merchant changes without the admin password', function () {
-    fillMerchant()->call('save')->assertHasErrors(['data.confirm_password']);
+it('does not let an old open tab overwrite newer Merchant IDs with stale values', function () {
+    $staleTab = Livewire::test(Integrations::class);
 
-    expect(Setting::get(MerchantConfig::CREDENTIALS_KEY))->toBeNull()
-        ->and(Setting::get(MerchantConfig::ACCOUNT_ID_KEY))->toBeNull();
+    Livewire::test(Integrations::class)
+        ->set('data.google_merchant_account_id', '5932582816')
+        ->set('data.google_merchant_data_source_id', '10804774649')
+        ->call('save')->assertHasNoErrors();
+
+    // Tab lama hanya mengunggah kunci; ID yang tidak disentuh di tab itu tidak boleh kembali ke angka lama
+    $staleTab->set('data.credentials_file', serviceAccountKey())->call('save')->assertHasNoErrors();
+
+    expect(MerchantConfig::accountId())->toBe('5932582816')
+        ->and(MerchantConfig::dataSourceId())->toBe('10804774649')
+        ->and(MerchantConfig::credentialsSource())->toBe('admin');
+});
+
+it('saves only the fields that were changed on the page', function () {
+    Setting::put(MerchantConfig::ACCOUNT_ID_KEY, '5932582816');
+
+    Livewire::test(Integrations::class)->set('data.ga4_id', 'G-AB12CD34EF')->call('save')->assertHasNoErrors();
+
+    expect(Setting::get(MerchantConfig::DATA_SOURCE_ID_KEY))->toBeNull()
+        ->and(Setting::get(MerchantConfig::ENABLED_KEY))->toBeNull()
+        ->and(AuditLog::where('action', 'integrations.update')->exists())->toBeFalse();
 });
 
 it('rejects a file that is not a Google service account key', function () {
     Livewire::test(Integrations::class)
         ->set('data.credentials_file', UploadedFile::fake()->createWithContent('kunci.json', '{"type":"authorized_user"}'))
-        ->set('data.confirm_password', 'password')
         ->call('save')
         ->assertHasErrors(['data.credentials_file']);
 
@@ -95,7 +113,7 @@ it('rejects a file that is not a Google service account key', function () {
 });
 
 it('never sends the stored key back to the browser', function () {
-    fillMerchant()->set('data.confirm_password', 'password')->call('save');
+    fillMerchant()->call('save');
     $ciphertext = (string) Setting::get(MerchantConfig::CREDENTIALS_KEY);
 
     foreach ([Integrations::class, SiteSettings::class] as $page) {
@@ -106,17 +124,16 @@ it('never sends the stored key back to the browser', function () {
     $this->get(Integrations::getUrl())->assertOk()->assertSee('Kunci aktif: sync@contoh.iam.gserviceaccount.com')->assertDontSee('Pilih dari Media');
 });
 
-it('removes the key only after the password is confirmed', function () {
-    fillMerchant()->set('data.confirm_password', 'password')->call('save');
+it('removes the stored key after confirmation and logs it', function () {
+    fillMerchant()->call('save');
 
-    Livewire::test(Integrations::class)->callAction(TestAction::make('removeMerchantKey')->schemaComponent('merchant.merchantActions'), ['password' => 'salah'])
-        ->assertHasActionErrors(['password']);
-    expect(MerchantConfig::credentialsSource())->toBe('admin');
-
-    Livewire::test(Integrations::class)->callAction(TestAction::make('removeMerchantKey')->schemaComponent('merchant.merchantActions'), ['password' => 'password'])
+    Livewire::test(Integrations::class)->callAction(TestAction::make('removeMerchantKey')->schemaComponent('merchant.merchantActions'))
         ->assertHasNoActionErrors();
+
     expect(MerchantConfig::credentialsSource())->toBeNull()
-        ->and(MerchantApiClient::isConfigured())->toBeFalse();
+        ->and(MerchantApiClient::isConfigured())->toBeFalse()
+        ->and(AuditLog::where('action', 'integrations.credentials_removed')->sole()->changes['credentials']['from'])
+        ->toBe('sync@contoh.iam.gserviceaccount.com');
 });
 
 it('saves GA4 and Meta Pixel without a password and validates their format', function () {
