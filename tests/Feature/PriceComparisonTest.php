@@ -3,6 +3,7 @@
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Models\Product;
 use App\Models\SalesChannel;
+use App\Models\Setting;
 use App\Models\User;
 use App\Support\GoogleMerchant\ProductInputMapper;
 use Database\Seeders\DatabaseSeeder;
@@ -38,6 +39,7 @@ it('uses the cheapest platform price as the main price and shows the comparison 
 
     $this->get($product->url().'?varian=sak-40-kg')->assertOk()
         ->assertSee('Rp49.500')
+        ->assertSeeInOrder(['Bandingkan harga', Setting::WHATSAPP_SHIPPING_NOTE_DEFAULT, 'Tokopedia'])
         ->assertSeeText('Harga termurah di Tokopedia')
         ->assertSeeText('Bandingkan harga')
         ->assertSeeInOrder(['Tokopedia', 'Rp49.500', 'WhatsApp', 'Rp52.000', 'Shopee', 'Rp58.000'])
