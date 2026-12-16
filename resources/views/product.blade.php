@@ -489,8 +489,8 @@
                             <p class="rounded-xl bg-ink-100 p-4 text-sm text-ink-600">Tautan pembelian sedang diperbarui.</p>
                         @else
                             <div class="flex flex-col sm:flex-row gap-3">
-                                {{-- Tombol WhatsApp (Outline Hijau Segar dengan Logo Asli WhatsApp) --}}
-                                @if($whatsappChannel)
+                                {{-- Tombol WhatsApp terpisah hanya bila ada marketplace; tanpa marketplace cukup satu tombol "Pesan via WhatsApp" --}}
+                                @if($whatsappChannel && $marketplaceChannels->isNotEmpty())
                                     <button type="button" id="btn-action-whatsapp"
                                             class="btn flex-1 justify-center gap-2.5 border-2 border-emerald-600 bg-emerald-50/60 py-3.5 font-bold text-emerald-800 transition-all hover:bg-emerald-600 hover:text-white shadow-sm hover:shadow-md">
                                         <x-channel-logo channel="whatsapp" class="h-6 w-6 shrink-0" />
@@ -763,7 +763,7 @@
     @if($channels->isNotEmpty())
         <div class="fixed inset-x-0 bottom-0 z-40 border-t border-ink-100 bg-white p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(11,15,25,0.08)] lg:hidden">
             <div class="flex items-center gap-3">
-                @if($whatsappChannel)
+                @if($whatsappChannel && $marketplaceChannels->isNotEmpty())
                     <button type="button" id="mobile-sticky-wa"
                             class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-600 bg-emerald-50 text-emerald-700 shadow-sm p-1.5 transition hover:scale-105"
                             aria-label="Chat WhatsApp">
@@ -778,7 +778,13 @@
 
                 <button type="button" id="mobile-sticky-buy"
                         class="btn shrink-0 bg-brand-400 px-5 py-3 text-sm font-bold text-(--color-on-accent) shadow-md hover:bg-brand-300">
-                    <span>Beli Sekarang</span>
+                    @if($marketplaceChannels->isEmpty())
+                        {{-- Tanpa marketplace tombol ini langsung membuka WhatsApp (handleBuyAction), jadi labelnya disamakan --}}
+                        <x-channel-logo channel="whatsapp" class="h-5 w-5 shrink-0" />
+                        <span>Pesan via WhatsApp</span>
+                    @else
+                        <span>Beli Sekarang</span>
+                    @endif
                 </button>
             </div>
         </div>
