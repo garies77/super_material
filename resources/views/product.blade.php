@@ -20,6 +20,14 @@
     $marketplaceChannels = $channels->reject->isWhatsapp()->values();
     $whatsappChannel = $channels->first->isWhatsapp();
 
+    // Perbandingan harga antar-platform per varian (kunci '' = produk tanpa varian); hanya yang punya pembanding
+    $comparisonSets = $product->isPriceHidden() ? collect() : ($activeVariants->isNotEmpty()
+        ? $activeVariants->mapWithKeys(fn ($v) => [$v->id => \App\Support\Catalog\PriceComparison::rows($product, $v->storePrice(), $v->channel_prices, $whatsappChannel)])
+        : collect(['' => \App\Support\Catalog\PriceComparison::rows($product, $product->price_min ? (int) $product->price_min : null, $product->channel_prices, $whatsappChannel)])
+    )->filter();
+    $initialComparisonKey = $activeVariants->isNotEmpty() ? ($initialVariant?->id ?? '') : '';
+    $initialLowestChannel = $product->isPriceHidden() ? null : ($initialVariant ? $initialVariant->lowestChannel() : $product->lowestChannel());
+
     // Prepare JSON for interactive gallery and variants
     // Galeri memakai turunan WebP sesuai ukuran tampil (berkas asli bisa ratusan KB); gambar eksternal/SVG tetap apa adanya
     $resized = fn (?string $url, int $width) => \App\Support\ImageDerivatives::resized($url, $width);
@@ -66,6 +74,7 @@
             'discount' => $priceHidden ? null : $v->discountPercentage(),
             'formattedPrice' => $priceHidden ? null : $rupiah($v->effectivePrice()),
             'formattedCompare' => $priceHidden ? null : $rupiah($v->effectiveCompareAtPrice()),
+            'lowestChannel' => $priceHidden ? null : $v->lowestChannel()?->name,
             'image' => $v->imageUrl(),
             'displayImage' => $resized($v->imageUrl(), 800),
             'displaySrcset' => $gallerySrcset($v->imageUrl()),
@@ -395,10 +404,61 @@
                                 <span id="price-discount-pct">{{ $initialDiscount ? '-'.$initialDiscount.'%' : '' }}</span>
                             </span>
                         </div>
+                        {{-- Harga utama = harga termurah; sebutkan platformnya bila bukan harga toko --}}
+                        <p id="price-lowest-source" class="{{ $initialLowestChannel ? '' : 'hidden' }} mt-1 text-xs font-semibold text-emerald-700">
+                            Harga termurah di <span id="price-lowest-channel">{{ $initialLowestChannel?->name }}</span>
+                        </p>
                         <p data-nosnippet class="mt-2 text-xs text-ink-500">
                             Dijual oleh {{ \App\Models\Setting::brandName() }}{{ filled(\App\Models\Setting::get('org_name')) && strcasecmp(\App\Models\Setting::get('org_name'), \App\Models\Setting::brandName()) !== 0 ? ' ('.\App\Models\Setting::get('org_name').')' : '' }}. Ongkos kirim dan promo marketplace dihitung saat checkout.
                         </p>
                     </div>
+
+                    {{-- PERBANDINGAN HARGA ANTAR-PLATFORM (satu daftar per varian; JS menampilkan milik varian terpilih) --}}
+                    @if($comparisonSets->isNotEmpty())
+                        <section id="price-comparison" aria-labelledby="price-comparison-title"
+                                 class="{{ $comparisonSets->has($initialComparisonKey) ? '' : 'hidden' }} mt-4 rounded-2xl border border-ink-100 bg-white p-4">
+                            <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                                <h2 id="price-comparison-title" class="font-display text-base font-bold text-ink-950">Bandingkan harga</h2>
+                                @if($product->channel_prices_checked_at)
+                                    <span class="text-[11px] text-ink-500">Dicek {{ $product->channel_prices_checked_at->translatedFormat('j M Y') }}</span>
+                                @endif
+                            </div>
+                            @foreach($comparisonSets as $key => $rows)
+                                @php $mostExpensive = collect($rows)->sortByDesc('price')->first(); @endphp
+                                <ul data-comparison-for="{{ $key }}" class="{{ (string) $key === (string) $initialComparisonKey ? '' : 'hidden' }} mt-2 divide-y divide-ink-100">
+                                    @foreach($rows as $row)
+                                        <li>
+                                            @php
+                                                $rowClass = 'flex min-h-12 w-full items-center gap-3 rounded-lg px-1 py-2 text-left transition hover:bg-ink-50';
+                                            @endphp
+                                            @if($row['url'])
+                                                <a href="{{ $row['url'] }}" target="_blank" rel="nofollow sponsored noopener" class="{{ $rowClass }}">
+                                            @else
+                                                <button type="button" class="js-compare-wa {{ $rowClass }}">
+                                            @endif
+                                                <x-channel-logo :channel="$row['slug']" class="h-7 w-7 shrink-0" />
+                                                <span class="min-w-0 flex-1">
+                                                    <span class="block truncate text-sm font-semibold text-ink-900">{{ $row['name'] }}</span>
+                                                    @if($row['cheapest'])
+                                                        <span class="mt-0.5 inline-flex flex-wrap items-center gap-1.5 text-[11px]">
+                                                            <span class="rounded bg-emerald-700 px-1.5 py-0.5 font-bold text-white">Termurah</span>
+                                                            <span class="font-semibold text-emerald-700">Hemat {{ $rupiah($row['saving']) }} dibanding {{ $mostExpensive['name'] }}</span>
+                                                        </span>
+                                                    @endif
+                                                </span>
+                                                <span class="shrink-0 font-display text-sm font-extrabold {{ $row['cheapest'] ? 'text-emerald-700' : 'text-ink-900' }}">{{ $rupiah($row['price']) }}</span>
+                                            @if($row['url'])
+                                                </a>
+                                            @else
+                                                </button>
+                                            @endif
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            @endforeach
+                            <p class="mt-2 text-[11px] leading-5 text-ink-500">Harga di tiap platform bisa berubah sewaktu-waktu. Voucher, promo, dan ongkir dihitung saat checkout di platform tersebut.</p>
+                        </section>
+                    @endif
 
                     {{-- Baris Info Pengiriman & Jaminan --}}
                     <div class="mt-4 divide-y divide-ink-100 rounded-xl border border-ink-100 bg-white p-3.5 text-xs text-ink-600 space-y-2">
@@ -1011,6 +1071,23 @@
                     mobileStickyPrice.textContent = v.formattedPrice;
                 }
 
+                // Sumber harga termurah dan daftar perbandingan milik varian ini
+                const lowestSource = document.getElementById('price-lowest-source');
+                if (lowestSource) {
+                    lowestSource.classList.toggle('hidden', !v.lowestChannel);
+                    document.getElementById('price-lowest-channel').textContent = v.lowestChannel || '';
+                }
+                const comparison = document.getElementById('price-comparison');
+                if (comparison) {
+                    let hasRows = false;
+                    comparison.querySelectorAll('[data-comparison-for]').forEach(list => {
+                        const match = list.dataset.comparisonFor === String(v.id);
+                        list.classList.toggle('hidden', !match);
+                        hasRows = hasRows || match;
+                    });
+                    comparison.classList.toggle('hidden', !hasRows);
+                }
+
                 // Strikethrough price
                 if (v.formattedCompare) {
                     priceCompare.textContent = v.formattedCompare;
@@ -1155,6 +1232,12 @@
 
             const btnActionBuyNow = document.getElementById('btn-action-buy-now');
             if (btnActionBuyNow) btnActionBuyNow.addEventListener('click', handleBuyAction);
+
+            // Baris WhatsApp di tabel perbandingan harga: sama dengan tombol WhatsApp (pesan berisi varian & jumlah)
+            document.querySelectorAll('.js-compare-wa').forEach(btn => btn.addEventListener('click', () => {
+                if (!validateSelection()) return;
+                openExternal(getWhatsappUrl());
+            }));
 
             const btnActionBuyConsult = document.getElementById('btn-action-buy-consult');
             if (btnActionBuyConsult) {

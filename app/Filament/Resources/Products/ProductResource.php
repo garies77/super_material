@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Products;
 
+use App\Filament\Resources\Categories\CategoryResource;
 use App\Filament\Resources\Products\Pages\CreateProduct;
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Filament\Resources\Products\Pages\ListProducts;
@@ -50,8 +51,10 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Callout;
+use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Text;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
@@ -220,12 +223,24 @@ class ProductResource extends Resource
                         ->afterStateUpdated(fn (Set $set, ?string $state, string $operation) => $operation === 'create' ? $set('slug', Str::slug($state)) : null),
                     SlugInput::rules(TextInput::make('slug')->required()->unique(ignoreRecord: true))
                         ->helperText('Mengubah slug otomatis membuat redirect 301 dari URL lama.'),
-                    Select::make('category_id')->label('Kategori')->relationship('category', 'name')->searchable()->preload(),
+                    // Kategori dan merek baru bisa dibuat langsung dari sini (tombol +) tanpa pindah halaman
+                    Select::make('category_id')->label('Kategori')->relationship('category', 'name')->searchable()->preload()
+                        ->createOptionForm([
+                            TextInput::make('name')->label('Nama kategori')->required()->maxLength(255)->live(onBlur: true)
+                                ->afterStateUpdated(fn (Set $set, ?string $state) => $set('slug', Str::slug((string) $state))),
+                            SlugInput::rules(TextInput::make('slug')->required()->unique('categories', 'slug')),
+                            Select::make('parent_id')->label('Kategori induk')->searchable()
+                                ->options(fn () => CategoryResource::parentOptions())
+                                ->placeholder('— Kategori utama —'),
+                        ])
+                        ->createOptionModalHeading('Buat kategori baru'),
                     Select::make('brand_id')->label('Merek')->relationship('brand', 'name')->searchable()->preload()->live()->afterStateUpdated($refreshSeo)
                         ->createOptionForm([
-                            TextInput::make('name')->required(),
+                            TextInput::make('name')->label('Nama merek')->required()->maxLength(255)->live(onBlur: true)
+                                ->afterStateUpdated(fn (Set $set, ?string $state) => $set('slug', Str::slug((string) $state))),
                             SlugInput::rules(TextInput::make('slug')->required()->unique('brands', 'slug')),
-                        ]),
+                        ])
+                        ->createOptionModalHeading('Buat merek baru'),
                     TextInput::make('sku')->label('Kode produk (SKU)')->helperText('Kode unik produk Anda; Google memakainya untuk mengelompokkan varian.')->placeholder('cth: STR-50')->maxLength(100)->live(onBlur: true)->afterStateUpdated($refreshSeo),
                     TextInput::make('badge')->label('Label promo')->placeholder('Misal: Resmi, Best Seller, SNI'),
                     TextInput::make('unit')->label('Satuan jual')->placeholder('sak, batang, m², dus'),
@@ -274,6 +289,7 @@ class ProductResource extends Resource
                         TextInput::make('image_path')->label('Gambar varian')->columnSpan(3)
                             ->hintAction(MediaPicker::action('products', 50000, 'product')),
                         Toggle::make('is_active')->label('Aktif')->default(true),
+                        self::channelPriceFieldset('../../links'),
                     ]),
                 ]),
 
@@ -303,6 +319,8 @@ class ProductResource extends Resource
                         ])->default('show')->required(),
                     TextInput::make('price_min')->label('Harga terendah')->numeric()->minValue(ProductRules::MIN_PRICE)->prefix('Rp')->live(onBlur: true)->afterStateUpdated($refreshSeo),
                     TextInput::make('price_max')->label('Harga tertinggi')->numeric()->minValue(ProductRules::MIN_PRICE)->prefix('Rp'),
+                    // Produk bervarian mengisi harga platform di tiap varian
+                    self::channelPriceFieldset('links')->visible(fn (Get $get) => blank($get('variants'))),
                     Select::make('availability')->label('Status stok')->live()->afterStateUpdated($refreshSeo)
                         ->options([
                             'InStock' => 'Tersedia (InStock)',
@@ -340,7 +358,8 @@ class ProductResource extends Resource
                 // Tombol WhatsApp selalu tampil otomatis dengan nomor dari Pengaturan situs (Product::buyChannels), jadi
                 // repeater ini hanya untuk tautan marketplace. Tautan WhatsApp lama disaring dari query agar tidak ikut terhapus.
                 Section::make('Tombol beli')->description('Tautan produk di marketplace. Marketplace tanpa tautan tidak ditampilkan. Tombol WhatsApp tampil otomatis dengan nomor di Pengaturan situs.')->schema([
-                    Repeater::make('links')->label('Tautan marketplace')->hiddenLabel()->defaultItems(0)->addActionLabel('Tambah tautan marketplace')
+                    // live(): kolom "Harga di marketplace" di varian langsung mengikuti tautan yang ditambah/dihapus
+                    Repeater::make('links')->label('Tautan marketplace')->hiddenLabel()->defaultItems(0)->addActionLabel('Tambah tautan marketplace')->live()
                         ->relationship(modifyQueryUsing: fn (Builder $query) => $query->whereHas('channel', fn (Builder $channel) => $channel->where('type', '!=', 'whatsapp')))
                         ->schema([
                             Select::make('sales_channel_id')->label('Marketplace')
@@ -526,6 +545,33 @@ class ProductResource extends Resource
      *
      * @return array{heading: string, description: string, status: string}
      */
+    /**
+     * Isian harga per marketplace untuk perbandingan harga. Hanya marketplace yang tautannya ada (dan aktif)
+     * di bagian "Tombol beli" yang tampil; yang termurah otomatis jadi harga utama di situs dan Google.
+     */
+    private static function channelPriceFieldset(string $linksPath): Fieldset
+    {
+        $linkedChannelIds = fn (Get $get): array => collect((array) $get($linksPath))
+            ->filter(fn (array $link) => ($link['is_active'] ?? true) && filled($link['sales_channel_id'] ?? null))
+            ->pluck('sales_channel_id')->map(fn ($id) => (int) $id)->all();
+
+        $fields = SalesChannel::where('type', '!=', 'whatsapp')->orderBy('sort_order')->get()
+            ->map(fn (SalesChannel $channel) => TextInput::make("channel_prices.{$channel->id}")->label($channel->name)
+                ->numeric()->minValue(ProductRules::MIN_PRICE)->prefix('Rp')
+                ->visible(fn (Get $get) => in_array($channel->id, $linkedChannelIds($get), true)))
+            ->all();
+
+        return Fieldset::make('Harga di marketplace (perbandingan)')
+            ->columns(['default' => 2, 'lg' => 3])
+            ->columnSpanFull()
+            ->visible(fn (Get $get) => $linkedChannelIds($get) !== [])
+            ->schema([
+                ...$fields,
+                Text::make('Isi harga produk ini di tiap marketplace. Harga termurah (termasuk Harga jual toko) otomatis jadi harga utama di situs dan Google Merchant. Kosongkan bila tidak ingin dibandingkan.')
+                    ->color('gray')->columnSpanFull(),
+            ]);
+    }
+
     private static function merchantStatus(?Product $record): array
     {
         if (! $record) {
