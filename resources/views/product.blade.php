@@ -423,6 +423,11 @@
                                     <span class="text-[11px] text-ink-500">Dicek {{ $product->channel_prices_checked_at->translatedFormat('j M Y') }}</span>
                                 @endif
                             </div>
+                            {{-- Peringatan ongkir (Pengaturan situs, ada teks bawaan) tepat di bawah judul --}}
+                            <p data-whatsapp-shipping-note class="mt-1.5 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-2 text-xs leading-5 text-amber-900">
+                                <svg viewBox="0 0 24 24" class="mt-0.5 h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                                <span>{{ \App\Models\Setting::whatsappShippingNote() }}</span>
+                            </p>
                             @foreach($comparisonSets as $key => $rows)
                                 @php $mostExpensive = collect($rows)->sortByDesc('price')->first(); @endphp
                                 <ul data-comparison-for="{{ $key }}" class="{{ (string) $key === (string) $initialComparisonKey ? '' : 'hidden' }} mt-2 divide-y divide-ink-100">
@@ -456,7 +461,7 @@
                                     @endforeach
                                 </ul>
                             @endforeach
-                            <p class="mt-2 text-[11px] leading-5 text-ink-500">Harga di tiap platform bisa berubah sewaktu-waktu. Voucher, promo, dan ongkir dihitung saat checkout di platform tersebut.</p>
+                            <p class="mt-2 text-[11px] leading-5 text-ink-500">Harga di tiap platform bisa berubah sewaktu-waktu. Voucher dan promo dihitung saat checkout di platform tersebut.</p>
                         </section>
                     @endif
 
@@ -580,6 +585,13 @@
                                     </button>
                                 @endif
                             </div>
+                            @if($whatsappChannel && $comparisonSets->isEmpty())
+                                {{-- Produk tanpa perbandingan harga: catatan ongkir tampil di bawah tombol beli --}}
+                                <p data-whatsapp-shipping-note class="mt-3 flex items-start gap-2 text-xs leading-5 text-ink-600">
+                                    <svg viewBox="0 0 24 24" class="mt-0.5 h-4 w-4 shrink-0 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                                    <span>{{ \App\Models\Setting::whatsappShippingNote() }}</span>
+                                </p>
+                            @endif
                         @endif
                     </div>
 
@@ -787,8 +799,7 @@
                                 </div>
                                 <div class="text-left">
                                     <span class="block font-display text-base font-bold leading-tight">Konsultasi via WhatsApp</span>
-                                    <span class="text-[11px] text-emerald-700 group-hover:text-white/90">Respon cepat tim proyek & cek stok</span>
-                                </div>
+                                    <span class="text-[11px] text-emerald-700 group-hover:text-white/90">Respon cepat tim proyek & cek stok</span>                                </div>
                             </div>
                             <div class="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-200/50 group-hover:bg-white/20 transition">
                                 <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M7 17 17 7M8 7h9v9"/></svg>

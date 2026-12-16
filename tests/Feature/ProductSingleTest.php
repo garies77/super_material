@@ -2,6 +2,7 @@
 
 use App\Models\ClickEvent;
 use App\Models\Product;
+use App\Models\Setting;
 use App\Support\Reports\ReportMetrics;
 use App\Support\Reports\ReportPeriod;
 use Database\Seeders\DatabaseSeeder;
@@ -122,4 +123,18 @@ it('does not send variant prices to the browser when the product price is hidden
         ->assertSee('Hubungi kami untuk harga')
         ->assertDontSee('"formattedPrice":"Rp', false)
         ->assertDontSee('"price":'.$variant->effectivePrice(), false);
+});
+
+it('tells buyers that WhatsApp prices exclude shipping, with a default the admin can override', function () {
+    $product = Product::where('slug', 'semen-tiga-roda-50-kg')->first();
+
+    $this->get('/produk/'.$product->slug)->assertOk()
+        ->assertSee('data-whatsapp-shipping-note', false)
+        ->assertSeeText(Setting::WHATSAPP_SHIPPING_NOTE_DEFAULT);
+
+    Setting::put('whatsapp_shipping_note', 'Gratis ongkir untuk Medan Johor dan sekitarnya.');
+
+    $this->get('/produk/'.$product->slug)->assertOk()
+        ->assertSeeText('Gratis ongkir untuk Medan Johor dan sekitarnya.')
+        ->assertDontSeeText(Setting::WHATSAPP_SHIPPING_NOTE_DEFAULT);
 });

@@ -72,6 +72,10 @@ class SiteSettings extends Page implements HasSchemas
                 TextInput::make('site_tagline')->label('Tagline')->columnSpanFull(),
                 Textarea::make('site_description')->label('Deskripsi situs (beranda)')->rows(3)->columnSpanFull(),
                 TextInput::make('whatsapp_number')->label('Nomor WhatsApp default')->helperText('Format 08xx atau 628xx.'),
+                Textarea::make('whatsapp_shipping_note')->label('Catatan ongkir pembelian lewat WhatsApp')->rows(2)->maxLength(300)
+                    ->placeholder(Setting::WHATSAPP_SHIPPING_NOTE_DEFAULT)
+                    ->helperText('Tampil di bawah judul "Bandingkan harga" di halaman produk (atau di bawah tombol beli bila produk tanpa perbandingan). Kosongkan untuk memakai teks bawaan yang tampil samar di kotak.')
+                    ->columnSpanFull(),
                 TextInput::make('contact_email')->label('Email kontak')->email(),
                 TextInput::make('contact_address')->label('Alamat')->columnSpanFull(),
             ]),

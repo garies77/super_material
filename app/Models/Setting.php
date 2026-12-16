@@ -66,6 +66,17 @@ class Setting extends Model
             ?: static::logoUrl();
     }
 
+    /** Teks bawaan catatan ongkir untuk pembelian lewat WhatsApp (dipakai bila admin tidak mengisi sendiri). */
+    public const WHATSAPP_SHIPPING_NOTE_DEFAULT = 'Harga belum termasuk ongkir. Untuk pemesanan melalui WhatsApp area sekitar toko, ongkir bisa gratis. Tanyakan saat chat.';
+
+    /**
+     * Catatan ongkir yang tampil di dekat tombol WhatsApp dan baris WhatsApp di perbandingan harga.
+     */
+    public static function whatsappShippingNote(): string
+    {
+        return trim((string) static::get('whatsapp_shipping_note')) ?: self::WHATSAPP_SHIPPING_NOTE_DEFAULT;
+    }
+
     public static function brandName(): string
     {
         return static::get('site_brand_name') ?: static::get('org_name', config('app.name', 'Supermaterial'));
