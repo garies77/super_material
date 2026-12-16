@@ -159,7 +159,7 @@ class MarketplaceExport
                     $product->brand?->name,
                     $variant?->name,
                     $variant?->sku,
-                    $variant ? $variant->effectivePrice() : $product->price_min,
+                    $variant ? $variant->storePrice() : $product->price_min,
                     $variant ? $variant->effectiveCompareAtPrice() : null,
                     $product->unit,
                     $product->summary,

@@ -6,9 +6,11 @@ use App\Models\Concerns\GuardsCustomCode;
 use App\Models\Concerns\HasReviewWorkflow;
 use App\Models\Concerns\HasSeo;
 use App\Models\Concerns\TracksPublicUrl;
+use App\Support\Catalog\PriceComparison;
 use App\Support\GoogleMerchant\ProductSync;
 use App\Support\WebhookEvents;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -31,6 +33,11 @@ class Product extends Model
         static::saving(function (Product $product) {
             if ($product->isDirty('price_valid_until') && $product->price_valid_until?->isFuture()) {
                 $product->price_review_needed = false;
+            }
+
+            // Harga platform (produk tanpa varian) berubah: catat tanggal pengecekannya
+            if ($product->isDirty('channel_prices') && $product->channel_prices) {
+                $product->channel_prices_checked_at = today();
             }
         });
 
@@ -55,6 +62,7 @@ class Product extends Model
             'rating_updated_at' => 'date',
             'show_quantity' => 'boolean',
             'price_valid_until' => 'datetime',
+            'channel_prices_checked_at' => 'date',
             'price_review_needed' => 'boolean',
             'google_merchant_offer_ids' => 'array',
             'google_merchant_enabled' => 'boolean',
@@ -119,14 +127,55 @@ class Product extends Model
         return $this->hasMany(ProductMedia::class)->orderBy('sort_order');
     }
 
+    // chaperone(): $variant->product memakai produk yang sama, tanpa query ulang (dipakai perhitungan harga termurah)
     public function variants(): HasMany
     {
-        return $this->hasMany(ProductVariant::class)->orderBy('sort_order');
+        return $this->hasMany(ProductVariant::class)->orderBy('sort_order')->chaperone();
     }
 
     public function activeVariants(): HasMany
     {
-        return $this->hasMany(ProductVariant::class)->where('is_active', true)->orderBy('sort_order');
+        return $this->hasMany(ProductVariant::class)->where('is_active', true)->orderBy('sort_order')->chaperone();
+    }
+
+    /**
+     * Marketplace (bukan WhatsApp) yang tautannya aktif untuk produk ini, dikunci id kanal.
+     * Hanya kanal ini yang harganya ikut dibandingkan.
+     *
+     * @return Collection<int, SalesChannel>
+     */
+    public function activeMarketplaceChannels(): Collection
+    {
+        return once(function (): Collection {
+            $linked = ($this->relationLoaded('links') ? $this->links : $this->links()->get())
+                ->where('is_active', true)->pluck('sales_channel_id')->all();
+
+            return SalesChannel::whereIn('id', $linked)->where('is_active', true)->where('type', '!=', 'whatsapp')
+                ->orderBy('sort_order')->get()->keyBy('id');
+        });
+    }
+
+    /**
+     * Harga di tiap marketplace untuk produk tanpa varian {sales_channel_id: rupiah}.
+     */
+    protected function channelPrices(): Attribute
+    {
+        return Attribute::make(
+            get: fn (mixed $value) => PriceComparison::clean($value),
+            set: fn (mixed $value) => ($clean = PriceComparison::clean($value)) ? json_encode($clean) : null,
+        );
+    }
+
+    /**
+     * Marketplace dengan harga termurah (produk tanpa varian); null bila harga toko yang termurah.
+     */
+    public function lowestChannel(): ?SalesChannel
+    {
+        $variant = $this->variants->filter(fn ($v) => $v->is_active ?? true)->sortBy(fn ($v) => $v->effectivePrice() ?? PHP_INT_MAX)->first();
+
+        return $variant
+            ? $variant->lowestChannel()
+            : (PriceComparison::lowest($this->price_min ? (int) $this->price_min : null, $this, $this->channel_prices)['channel'] ?? null);
     }
 
     public function links(): HasMany
@@ -282,7 +331,7 @@ class Product extends Model
             return $prices->min();
         }
 
-        return $this->price_min ? (int) $this->price_min : null;
+        return PriceComparison::lowest($this->price_min ? (int) $this->price_min : null, $this, $this->channel_prices)['price'] ?? null;
     }
 
     public function effectivePriceMax(): ?int

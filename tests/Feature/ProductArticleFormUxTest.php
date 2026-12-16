@@ -6,11 +6,13 @@ use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Filament\Resources\Products\Pages\ListProducts;
 use App\Models\Article;
 use App\Models\AuditLog;
+use App\Models\Category;
 use App\Models\Media;
 use App\Models\Product;
 use App\Models\SalesChannel;
 use App\Models\User;
 use App\Support\MediaLibrary;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -159,4 +161,15 @@ it('duplicates a product with its details as an unpublished draft and opens the 
     Livewire::test(EditProduct::class, ['record' => $product->getRouteKey()])
         ->callAction('duplicate')
         ->assertRedirect(route('filament.admin.resources.products.edit', Product::firstWhere('slug', 'semen-40-kg-salinan-2')));
+});
+
+it('creates a new category straight from the product form and selects it', function () {
+    Livewire::test(CreateProduct::class)
+        ->callAction(TestAction::make('createOption')->schemaComponent('category_id'), [
+            'name' => 'Paku Beton', 'slug' => 'paku-beton', 'parent_id' => null,
+        ])
+        ->assertHasNoActionErrors()
+        ->assertSchemaStateSet(['category_id' => Category::where('slug', 'paku-beton')->value('id')]);
+
+    expect(Category::where('slug', 'paku-beton')->value('name'))->toBe('Paku Beton');
 });

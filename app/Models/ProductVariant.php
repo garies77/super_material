@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Support\Catalog\PriceComparison;
 use App\Support\GoogleMerchant\ProductSync;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
@@ -14,8 +16,26 @@ class ProductVariant extends Model
     protected static function booted(): void
     {
         // Varian berubah/dihapus: produk induknya dikirim ulang ke Google Merchant Center
-        static::saved(fn (ProductVariant $variant) => app(ProductSync::class)->queue($variant->product_id));
+        static::saved(function (ProductVariant $variant): void {
+            app(ProductSync::class)->queue($variant->product_id);
+
+            // Harga platform berubah: catat tanggal pengecekan supaya pengunjung tahu harga itu masih baru
+            if ($variant->wasChanged('channel_prices') || ($variant->wasRecentlyCreated && $variant->channel_prices)) {
+                Product::whereKey($variant->product_id)->update(['channel_prices_checked_at' => today()]);
+            }
+        });
         static::deleted(fn (ProductVariant $variant) => app(ProductSync::class)->queue($variant->product_id));
+    }
+
+    /**
+     * Harga di tiap marketplace {sales_channel_id: rupiah}; isian kosong/tidak valid dibuang saat disimpan.
+     */
+    protected function channelPrices(): Attribute
+    {
+        return Attribute::make(
+            get: fn (mixed $value) => PriceComparison::clean($value),
+            set: fn (mixed $value) => ($clean = PriceComparison::clean($value)) ? json_encode($clean) : null,
+        );
     }
 
     protected function casts(): array
@@ -54,14 +74,39 @@ class ProductVariant extends Model
         return asset('storage/'.ltrim((string) $this->image_path, '/'));
     }
 
-    public function effectivePrice(): ?int
+    /**
+     * Harga jual isian admin (harga toko, dibeli lewat WhatsApp).
+     */
+    public function storePrice(): ?int
     {
         return $this->price ?? $this->reference_price;
     }
 
+    /**
+     * Harga utama: termurah antara harga toko dan harga marketplace yang aktif. Dipakai halaman produk,
+     * kartu katalog, JSON-LD, dan Google Merchant supaya semuanya menampilkan angka yang sama.
+     */
+    public function effectivePrice(): ?int
+    {
+        return PriceComparison::lowest($this->storePrice(), $this->product, $this->channel_prices)['price'] ?? null;
+    }
+
+    /**
+     * Marketplace yang memberi harga termurah; null bila harga toko yang termurah.
+     */
+    public function lowestChannel(): ?SalesChannel
+    {
+        return PriceComparison::lowest($this->storePrice(), $this->product, $this->channel_prices)['channel'] ?? null;
+    }
+
     public function effectiveCompareAtPrice(): ?int
     {
-        $price = $this->effectivePrice();
+        // Harga coret adalah diskon toko; tidak berlaku bila harga termurah datang dari marketplace lain
+        $price = $this->storePrice();
+        if ($this->effectivePrice() !== $price) {
+            return null;
+        }
+
         if (! $this->compare_at_price || ! $price || $this->compare_at_price <= $price) {
             return null;
         }
