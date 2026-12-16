@@ -59,6 +59,7 @@ class Product extends Model
             'google_merchant_offer_ids' => 'array',
             'google_merchant_enabled' => 'boolean',
             'google_merchant_synced_at' => 'datetime',
+            'google_merchant_checked_at' => 'datetime',
         ];
     }
 

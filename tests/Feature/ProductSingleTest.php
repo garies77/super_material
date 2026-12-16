@@ -37,6 +37,21 @@ it('renders single product page with Shopee-style layout and components', functi
         ->assertSee('"@type":"VideoObject"', false);
 });
 
+it('shows a single WhatsApp button when the product has no marketplace channel', function () {
+    $product = Product::where('slug', 'semen-tiga-roda-50-kg')->first();
+    $product->links()->update(['is_active' => false]);
+
+    $html = $this->get('/produk/'.$product->slug)->assertOk()
+        ->assertSee('id="btn-action-buy-consult"', false)
+        ->assertDontSee('id="btn-action-whatsapp"', false)
+        ->assertDontSee('id="mobile-sticky-wa"', false)
+        ->assertDontSee('Beli Sekarang')
+        ->getContent();
+
+    // Satu tombol di area beli desktop + satu di bar beli HP, keduanya "Pesan via WhatsApp"
+    expect(substr_count($html, 'Pesan via WhatsApp'))->toBe(2);
+});
+
 it('supports variant query parameter in single product URL', function () {
     $product = Product::where('slug', 'semen-tiga-roda-50-kg')->first();
     $variant = $product->variants->firstWhere('slug', 'sak-40-kg');

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Products\Pages;
 
 use App\Filament\Resources\Products\ProductResource;
+use App\Filament\Support\GoogleMerchantStatus;
 use App\Support\Catalog\ProductPhotos;
 use Filament\Resources\Pages\CreateRecord;
 use Filament\Support\Enums\Width;
@@ -30,5 +31,9 @@ class CreateProduct extends CreateRecord
     protected function afterCreate(): void
     {
         ProductPhotos::sync($this->record, $this->photoPaths);
+
+        // Kirim ke Google sekarang (setelah foto tersimpan) supaya admin langsung tahu berhasil atau tidak
+        GoogleMerchantStatus::warnIfSyncOff($this->record);
+        GoogleMerchantStatus::syncNowAndNotify();
     }
 }

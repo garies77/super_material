@@ -3,6 +3,7 @@
 namespace App\Support\GoogleMerchant;
 
 use App\Models\Product;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -21,6 +22,9 @@ class ProductSync
 
     /** @var array<string, true> */
     private array $pendingRemovals = [];
+
+    /** @var array<int, array{name: string, status: string, message: ?string}> */
+    private array $results = [];
 
     private bool $flushRegistered = false;
 
@@ -54,12 +58,18 @@ class ProductSync
         $this->registerFlush();
     }
 
-    public function flush(): void
+    /**
+     * Kirim semua yang mengantre sekarang. Hasil per produk dikembalikan supaya admin bisa diberi tahu.
+     *
+     * @return array<int, array{name: string, status: string, message: ?string}>
+     */
+    public function flush(): array
     {
         $productIds = array_keys($this->pendingProductIds);
         $removals = array_keys($this->pendingRemovals);
         $this->pendingProductIds = [];
         $this->pendingRemovals = [];
+        $this->results = [];
 
         foreach ($removals as $offerId) {
             try {
@@ -73,6 +83,19 @@ class ProductSync
             ->whereKey($productIds)
             ->get()
             ->each(fn (Product $product) => $this->sync($product));
+
+        return $this->results;
+    }
+
+    /**
+     * Hasil sync terakhir per produk: sent (terkirim), unchanged (sudah sama di Google), removed (ditarik),
+     * skipped (belum memenuhi syarat), failed (ditolak/gagal, message berisi alasan).
+     *
+     * @return array<int, array{name: string, status: string, message: ?string}>
+     */
+    public function results(): array
+    {
+        return $this->results;
     }
 
     /**
@@ -87,6 +110,19 @@ class ProductSync
         $payloadHash = $inputs === [] ? null : hash('sha256', json_encode($inputs));
 
         if ($this->isUnchanged($product, $payloadHash)) {
+            if ($payloadHash === null) {
+                $reasons = $product->google_merchant_enabled ? $this->mapper->ineligibilityReasons($product) : [];
+                $this->record($product, 'skipped', $reasons === [] ? null : implode(' · ', $reasons));
+
+                return true;
+            }
+
+            // Tanpa menyentuh updated_at: pengecekan rutin tidak boleh mengubah tanggal "Diperbarui" / lastmod sitemap
+            $checkedAt = now();
+            Product::whereKey($product->getKey())->toBase()->update(['google_merchant_checked_at' => $checkedAt]);
+            $product->forceFill(['google_merchant_checked_at' => $checkedAt])->syncOriginalAttribute('google_merchant_checked_at');
+            $this->record($product, 'unchanged');
+
             return true;
         }
 
@@ -100,7 +136,9 @@ class ProductSync
             }
         } catch (Throwable $e) {
             report($e);
-            $product->updateQuietly(['google_merchant_error' => Str::limit($e->getMessage(), 1000)]);
+            $message = Str::limit($this->errorMessage($e), 1000);
+            $product->updateQuietly(['google_merchant_error' => $message]);
+            $this->record($product, 'failed', $message);
 
             return false;
         }
@@ -108,11 +146,30 @@ class ProductSync
         $product->updateQuietly([
             'google_merchant_offer_ids' => array_keys($inputs) ?: null,
             'google_merchant_synced_at' => now(),
+            'google_merchant_checked_at' => now(),
             'google_merchant_payload_hash' => $payloadHash,
             'google_merchant_error' => null,
         ]);
+        $this->record($product, $inputs === [] ? 'removed' : 'sent');
 
         return true;
+    }
+
+    private function record(Product $product, string $status, ?string $message = null): void
+    {
+        $this->results[$product->getKey()] = ['name' => $product->name, 'status' => $status, 'message' => $message];
+    }
+
+    /**
+     * Pesan dari Google (error.message) lebih mudah dibaca admin daripada seluruh isi respons HTTP.
+     */
+    private function errorMessage(Throwable $e): string
+    {
+        if ($e instanceof RequestException && filled($googleMessage = $e->response->json('error.message'))) {
+            return 'Google: '.$googleMessage;
+        }
+
+        return $e->getMessage();
     }
 
     private function isUnchanged(Product $product, ?string $payloadHash): bool
