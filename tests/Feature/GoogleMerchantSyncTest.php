@@ -1,11 +1,15 @@
 <?php
 
+use App\Filament\Resources\Products\Pages\EditProduct;
+use App\Filament\Support\GoogleMerchantStatus;
 use App\Models\Product;
+use App\Models\User;
 use App\Support\GoogleMerchant\ProductSync;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
@@ -224,4 +228,68 @@ it('withdraws offers from Google when the daily job flags an expired price', fun
 
     expect(merchantRequests('DELETE'))->toHaveCount(2)
         ->and($product->fresh()->google_merchant_offer_ids)->toBeNull();
+});
+
+it('tells the admin right after saving whether Google accepted the product', function () {
+    configureGoogleMerchant();
+    fakeGoogle();
+    $product = markReadyForGoogle('semen-tiga-roda-50-kg');
+    $product->variants()->update(['compare_at_price' => null]); // form menolak harga coret tanpa tanggal diskon
+    $this->actingAs(User::where('email', 'admin@supermaterial.test')->first());
+
+    Livewire::test(EditProduct::class, ['record' => $product->getRouteKey()])
+        ->fillForm(['name' => 'Semen Tiga Roda 50 kg Baru'])
+        ->call('save')
+        ->assertHasNoFormErrors()
+        ->assertNotified('Terkirim ke Google Merchant');
+
+    expect(merchantRequests('POST'))->not->toBeEmpty()
+        ->and(GoogleMerchantStatus::forProduct($product->fresh())['label'])->toBe('Terkirim');
+});
+
+it('shows the Google reason when the product is rejected', function () {
+    configureGoogleMerchant();
+    fakeGoogle(400, ['error' => ['message' => 'Harga tidak valid']]);
+    $product = markReadyForGoogle('semen-tiga-roda-50-kg');
+    $product->variants()->update(['compare_at_price' => null]); // form menolak harga coret tanpa tanggal diskon
+    $this->actingAs(User::where('email', 'admin@supermaterial.test')->first());
+
+    Livewire::test(EditProduct::class, ['record' => $product->getRouteKey()])
+        ->call('save')
+        ->assertNotified('Gagal dikirim ke Google Merchant');
+
+    $product->refresh();
+    expect($product->google_merchant_error)->toBe('Google: Harga tidak valid')
+        ->and(GoogleMerchantStatus::forProduct($product))->toMatchArray(['label' => 'Ditolak', 'tooltip' => 'Google: Harga tidak valid']);
+});
+
+it('marks a sent product as needing an update after it changes, without touching updated_at on unchanged checks', function () {
+    configureGoogleMerchant();
+    fakeGoogle();
+    $product = markReadyForGoogle('semen-tiga-roda-50-kg');
+    app(ProductSync::class)->sync($product);
+    $sentAt = $product->fresh()->updated_at;
+
+    $this->travel(2)->hours();
+    app(ProductSync::class)->sync($product->fresh());
+    expect($product->fresh()->updated_at->equalTo($sentAt))->toBeTrue()
+        ->and(GoogleMerchantStatus::forProduct($product->fresh())['label'])->toBe('Terkirim');
+
+    $this->travel(1)->hours();
+    config()->set('services.google_merchant.enabled', false);
+    $product->fresh()->update(['name' => 'Semen Tiga Roda 50 kg Edisi Baru']);
+    config()->set('services.google_merchant.enabled', true);
+
+    expect(GoogleMerchantStatus::forProduct($product->fresh())['label'])->toBe('Perlu update');
+});
+
+it('labels products that are not sent or not yet eligible', function () {
+    configureGoogleMerchant();
+    $product = Product::where('slug', 'semen-tiga-roda-50-kg')->first();
+
+    expect(GoogleMerchantStatus::forProduct($product)['label'])->toBe('Tidak dikirim');
+
+    $product->updateQuietly(['google_merchant_enabled' => true, 'availability' => null]);
+    expect(GoogleMerchantStatus::forProduct($product->fresh()))->toMatchArray(['label' => 'Belum layak'])
+        ->and(GoogleMerchantStatus::forProduct($product->fresh())['tooltip'])->toContain('Status stok belum diisi');
 });

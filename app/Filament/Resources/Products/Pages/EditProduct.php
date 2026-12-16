@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Products\Pages;
 
 use App\Filament\Resources\Products\ProductResource;
 use App\Filament\Support\ArchiveActions;
+use App\Filament\Support\GoogleMerchantStatus;
 use App\Filament\Support\PageActions;
 use App\Filament\Support\ReviewWorkflow;
 use App\Support\Catalog\ProductPhotos;
@@ -40,6 +41,10 @@ class EditProduct extends EditRecord
     protected function afterSave(): void
     {
         ProductPhotos::sync($this->record, $this->photoPaths);
+
+        // Kirim ke Google sekarang (setelah foto tersimpan) supaya admin langsung tahu berhasil atau tidak
+        GoogleMerchantStatus::warnIfSyncOff($this->record);
+        GoogleMerchantStatus::syncNowAndNotify();
     }
 
     protected function getHeaderActions(): array

@@ -8,6 +8,7 @@ use App\Filament\Resources\Products\Pages\ListProducts;
 use App\Filament\Support\ArchiveActions;
 use App\Filament\Support\CustomCodeFields;
 use App\Filament\Support\DescriptiveFileName;
+use App\Filament\Support\GoogleMerchantStatus;
 use App\Filament\Support\MediaPicker;
 use App\Filament\Support\QuickEdit;
 use App\Filament\Support\ReviewWorkflow;
@@ -397,11 +398,11 @@ class ProductResource extends Resource
                     ->trueIcon('heroicon-o-exclamation-triangle')->trueColor('danger')
                     ->falseIcon('heroicon-o-check-circle')->falseColor('gray')->toggleable(isToggledHiddenByDefault: true),
                 IconColumn::make('is_published')->label('Terbit')->boolean(),
-                IconColumn::make('google_merchant_enabled')->label('Google')->boolean()
-                    ->tooltip(fn (Product $r) => $r->google_merchant_error ?: ($r->google_merchant_synced_at ? 'Terakhir dikirim '.$r->google_merchant_synced_at->diffForHumans() : null))
-                    ->toggleable(isToggledHiddenByDefault: true),
+                // Status Google Merchant selalu tampil: Terkirim / Perlu update / Ditolak / Belum layak / Tidak dikirim
+                GoogleMerchantStatus::column()->toggleable(),
                 ReviewWorkflow::statusColumn(),
-                TextColumn::make('updated_at')->label('Diperbarui')->since()->sortable(),
+                // Disembunyikan bawaan agar tabel muat di laptop 1366px setelah kolom status Google ditambahkan
+                TextColumn::make('updated_at')->label('Diperbarui')->since()->sortable()->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
                 SelectFilter::make('category_id')->label('Kategori')->relationship('category', 'name'),
@@ -459,12 +460,18 @@ class ProductResource extends Resource
                     ->visible(ReviewWorkflow::canPublish())
                     ->requiresConfirmation()
                     ->modalDescription('Produk terpilih dikirim ke Google Merchant bila lolos pemeriksaan (terbit, harga, stok, merek, foto, tombol beli). Hindari menambah banyak produk sekaligus saat akun sedang ditinjau Google.')
-                    ->action(fn (Collection $records) => $records->each->update(['google_merchant_enabled' => true]))->deselectRecordsAfterCompletion(),
+                    ->action(function (Collection $records): void {
+                        $records->each->update(['google_merchant_enabled' => true]);
+                        GoogleMerchantStatus::syncNowAndNotify();
+                    })->deselectRecordsAfterCompletion(),
                 BulkAction::make('disableGoogleMerchant')->label('Jangan kirim ke Google')->icon(Heroicon::OutlinedNoSymbol)
                     ->visible(ReviewWorkflow::canPublish())
                     ->requiresConfirmation()
                     ->modalDescription('Produk terpilih ditarik dari Google Merchant.')
-                    ->action(fn (Collection $records) => $records->each->update(['google_merchant_enabled' => false]))->deselectRecordsAfterCompletion(),
+                    ->action(function (Collection $records): void {
+                        $records->each->update(['google_merchant_enabled' => false]);
+                        GoogleMerchantStatus::syncNowAndNotify();
+                    })->deselectRecordsAfterCompletion(),
                 BulkAction::make('extendPriceValidity')->label('Perpanjang masa harga')->icon(Heroicon::OutlinedClock)
                     ->visible(ReviewWorkflow::canPublish())
                     ->modalHeading('Perpanjang masa berlaku harga')
