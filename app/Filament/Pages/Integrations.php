@@ -6,7 +6,6 @@ use App\Models\AuditLog;
 use App\Models\Setting;
 use App\Support\GoogleMerchant\MerchantApiClient;
 use App\Support\GoogleMerchant\MerchantConfig;
-use App\Support\SudoMode;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\FileUpload;
@@ -31,7 +30,7 @@ use Throwable;
 /**
  * Kunci dan ID layanan luar yang dipakai situs (Google Merchant, GA4, Meta Pixel), diatur dari admin
  * supaya situs white label tidak perlu SSH. Kunci rahasia disimpan terenkripsi dan tidak pernah
- * ditampilkan lagi; perubahan Google Merchant wajib konfirmasi password dan tercatat di riwayat audit.
+ * ditampilkan lagi; setiap perubahan Google Merchant tercatat di riwayat audit.
  */
 class Integrations extends Page implements HasSchemas
 {
@@ -50,12 +49,19 @@ class Integrations extends Page implements HasSchemas
 
     protected static ?int $navigationSort = 3;
 
-    /** Isian Google Merchant yang perubahannya memerlukan konfirmasi password. */
     private const MERCHANT_KEYS = [MerchantConfig::ENABLED_KEY, MerchantConfig::ACCOUNT_ID_KEY, MerchantConfig::DATA_SOURCE_ID_KEY];
 
     private const TRACKING_KEYS = ['ga4_id', 'meta_pixel_id'];
 
     public ?array $data = [];
+
+    /**
+     * Nilai saat halaman dibuka. Hanya isian yang diubah dari nilai ini yang disimpan, supaya tab lama
+     * (atau halaman dari tombol Back) tidak menimpa perubahan terbaru dengan angka lama.
+     *
+     * @var array<string, ?string>
+     */
+    public array $loaded = [];
 
     public static function canAccess(): bool
     {
@@ -64,14 +70,32 @@ class Integrations extends Page implements HasSchemas
 
     public function mount(): void
     {
-        // Nilai efektif (termasuk cadangan .env) supaya situs lama bisa pindah ke admin cukup dengan menekan Simpan
-        $this->form->fill([
+        // Nilai efektif (termasuk cadangan .env) supaya admin melihat angka yang benar-benar dipakai
+        $values = [
             MerchantConfig::ENABLED_KEY => MerchantConfig::enabled(),
             MerchantConfig::ACCOUNT_ID_KEY => MerchantConfig::accountId(),
             MerchantConfig::DATA_SOURCE_ID_KEY => MerchantConfig::dataSourceId(),
             'ga4_id' => Setting::get('ga4_id'),
             'meta_pixel_id' => Setting::get('meta_pixel_id'),
-        ]);
+        ];
+
+        $this->form->fill($values);
+        $this->loaded = self::normalize($values);
+    }
+
+    /**
+     * Bentuk baku untuk dibandingkan dan disimpan: saklar "1"/"0", teks kosong menjadi null.
+     *
+     * @param  array<string, mixed>  $values
+     * @return array<string, ?string>
+     */
+    private static function normalize(array $values): array
+    {
+        return collect([...self::MERCHANT_KEYS, ...self::TRACKING_KEYS])
+            ->mapWithKeys(fn (string $key) => [$key => $key === MerchantConfig::ENABLED_KEY
+                ? ((bool) ($values[$key] ?? false) ? '1' : '0')
+                : (trim((string) ($values[$key] ?? '')) ?: null)])
+            ->all();
     }
 
     public function form(Schema $schema): Schema
@@ -97,31 +121,28 @@ class Integrations extends Page implements HasSchemas
                             ->modalHeading('Daftarkan project Google Cloud ke Merchant Center')
                             ->modalDescription('Langkah sekali jalan untuk kunci baru. Tanpa ini Google menolak semua panggilan dengan kode 401. Sekitar 5 menit setelah berhasil, sinkron bisa dipakai.')
                             ->schema([
-                                TextInput::make('email')->label('Email kontak teknis')->email()->required()
-                                    ->helperText('Email Google Anda (bukan email service account).'),
+                                TextInput::make('email')->label('Email kontak teknis (opsional)')->email()
+                                    ->helperText('Boleh dikosongkan. Bila diisi, pakai email Google Anda (bukan email service account).'),
                             ])
                             ->modalSubmitActionLabel('Daftarkan')
-                            ->action(fn (array $data) => $this->registerMerchantDeveloper($data['email'])),
+                            ->action(fn (array $data) => $this->registerMerchantDeveloper($data['email'] ?? null)),
                         Action::make('removeMerchantKey')->label('Hapus kunci')->icon(Heroicon::OutlinedTrash)->color('danger')
                             ->visible(fn () => MerchantConfig::credentialsSource() === 'admin')
                             ->requiresConfirmation()
                             ->modalHeading('Hapus kunci service account?')
                             ->modalDescription('Sinkron ke Google berhenti sampai kunci baru diunggah. Produk yang sudah ada di Google tidak dihapus.')
-                            ->schema([
-                                TextInput::make('password')->label('Password Anda')->password()->revealable()->required(),
-                            ])
                             ->modalSubmitActionLabel('Hapus kunci')
-                            ->action(fn (array $data) => $this->removeMerchantKey($data['password'] ?? null)),
+                            ->action(fn () => $this->removeMerchantKey()),
                     ])->key('merchantActions')->columnSpanFull(),
                     Toggle::make(MerchantConfig::ENABLED_KEY)->label('Kirim produk ke Google')
                         ->helperText('Saklar utama. Selama mati, tidak ada produk yang dikirim atau dihapus di Google. Produk tetap harus ditandai "Kirim ke Google" satu per satu.')
                         ->columnSpanFull(),
                     TextInput::make(MerchantConfig::ACCOUNT_ID_KEY)->label('Merchant ID')
-                        ->placeholder('Contoh: 5902937861')->regex('/^\d{5,20}$/')
+                        ->placeholder('Contoh: 1234567890')->regex('/^\d{5,20}$/')
                         ->validationMessages(['regex' => 'Merchant ID hanya angka, lihat di pojok kanan atas Merchant Center.'])
                         ->helperText('Angka di pojok kanan atas Merchant Center.'),
                     TextInput::make(MerchantConfig::DATA_SOURCE_ID_KEY)->label('Data source ID')
-                        ->placeholder('Contoh: 10793704472')->regex('/^\d{1,20}$/')
+                        ->placeholder('Contoh: 10987654321')->regex('/^\d{1,20}$/')
                         ->validationMessages(['regex' => 'Data source ID hanya angka.'])
                         ->helperText('Merchant Center › Pengaturan › Sumber data › sumber jenis "Merchant API" › angka di URL.'),
                     FileUpload::make('credentials_file')
@@ -146,10 +167,6 @@ class Integrations extends Page implements HasSchemas
                         ->regex('/^\d{5,20}$/')
                         ->validationMessages(['regex' => 'Meta Pixel ID hanya angka.']),
                 ]),
-            Section::make('Konfirmasi')->schema([
-                TextInput::make('confirm_password')->label('Password Anda')->password()->revealable()->dehydrated(false)
-                    ->helperText('Wajib diisi bila pengaturan atau kunci Google Merchant diubah.'),
-            ]),
         ]);
     }
 
@@ -169,18 +186,16 @@ class Integrations extends Page implements HasSchemas
                 }
             }
 
-            $changes = collect(self::MERCHANT_KEYS)
-                ->mapWithKeys(fn (string $key) => [$key => $key === MerchantConfig::ENABLED_KEY ? (bool) $state[$key] : ($state[$key] ?: null)])
-                ->filter(fn ($value, string $key) => (string) $value !== (string) Setting::get($key))
-                ->map(fn ($value, string $key) => ['from' => Setting::get($key), 'to' => $value])
-                ->all();
+            // Hanya isian yang diubah di halaman ini yang ditulis; isian lain dibiarkan seperti di database
+            $values = self::normalize($state);
+            $edited = array_filter($values, fn (?string $value, string $key) => $value !== ($this->loaded[$key] ?? null), ARRAY_FILTER_USE_BOTH);
 
-            if ($changes || $json !== null) {
-                SudoMode::confirm($this->data['confirm_password'] ?? null, 'integrations.update', 'data.confirm_password');
-            }
-
-            foreach ([...self::MERCHANT_KEYS, ...self::TRACKING_KEYS] as $key) {
-                Setting::put($key, $key === MerchantConfig::ENABLED_KEY ? (bool) $state[$key] : ($state[$key] ?: null));
+            $changes = [];
+            foreach ($edited as $key => $value) {
+                if (in_array($key, self::MERCHANT_KEYS, true)) {
+                    $changes[$key] = ['from' => Setting::get($key), 'to' => $value];
+                }
+                Setting::put($key, $value);
             }
 
             if ($json !== null) {
@@ -196,8 +211,8 @@ class Integrations extends Page implements HasSchemas
             AuditLog::record(request(), 'integrations.update', null, $changes);
         }
 
+        $this->loaded = $values;
         $this->data['credentials_file'] = null;
-        $this->data['confirm_password'] = null;
 
         Notification::make()->title('Integrasi disimpan')->success()->send();
     }
@@ -237,7 +252,7 @@ class Integrations extends Page implements HasSchemas
         }
     }
 
-    private function registerMerchantDeveloper(string $email): void
+    private function registerMerchantDeveloper(?string $email): void
     {
         try {
             $projectIds = app(MerchantApiClient::class)->registerDeveloper($email);
@@ -248,10 +263,8 @@ class Integrations extends Page implements HasSchemas
         }
     }
 
-    private function removeMerchantKey(?string $password): void
+    private function removeMerchantKey(): void
     {
-        SudoMode::confirm($password, 'integrations.credentials_removed', 'mountedActions.0.data.password');
-
         $email = MerchantConfig::credentials()['client_email'] ?? null;
         MerchantConfig::forgetCredentials();
         AuditLog::record(request(), 'integrations.credentials_removed', null, ['credentials' => ['from' => $email]]);

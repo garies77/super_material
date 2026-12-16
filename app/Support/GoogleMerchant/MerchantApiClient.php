@@ -94,13 +94,15 @@ class MerchantApiClient
      *
      * @return array<int, string> ID project Google Cloud yang sudah tertaut
      */
-    public function registerDeveloper(string $developerEmail): array
+    public function registerDeveloper(?string $developerEmail = null): array
     {
+        // Email kontak opsional; Google tetap menautkan project tanpa email
         return Http::withToken($this->accessToken())
             ->acceptJson()
-            ->post('https://merchantapi.googleapis.com/accounts/v1/accounts/'.MerchantConfig::accountId().'/developerRegistration:registerGcp', [
-                'developerEmail' => $developerEmail,
-            ])
+            ->post(
+                'https://merchantapi.googleapis.com/accounts/v1/accounts/'.MerchantConfig::accountId().'/developerRegistration:registerGcp',
+                (object) array_filter(['developerEmail' => $developerEmail]),
+            )
             ->throw()
             ->json('gcpIds', []);
     }
